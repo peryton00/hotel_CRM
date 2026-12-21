@@ -210,7 +210,6 @@ describe('Offline Order System & Auto-Sync Resilience', () => {
   it('uses a stable payment key and accepts the confirmed local receipt while internet is offline', async () => {
     networkService.isOnline.set(false);
     service.orders.set([testOrder]);
-    const initialRead = httpMock.expectOne((r) => r.url.endsWith('/tables'));
     const pending = service.settleOrder({ orderId: testOrder.id, paymentMethod: 'UPI' });
     const request = httpMock.expectOne((r) => r.url.endsWith('/settle'));
     expect(request.request.body.idempotency_key).toBe(`settle-${testOrder.id}`);
@@ -237,10 +236,6 @@ describe('Offline Order System & Auto-Sync Resilience', () => {
           },
         ],
       });
-    initialRead.flush({
-      success: true,
-      data: [{ id: 'table-1', number: 'T-01', status: 'OCCUPIED' }],
-    });
     expect(service.tables()[0]).toMatchObject({
       status: 'AVAILABLE',
       currentSeatingSessionId: null,

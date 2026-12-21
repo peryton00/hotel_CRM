@@ -18,6 +18,7 @@ import {
 import { EscPosPrinterConfig } from '../../../core/utils/escpos.util';
 import { AuditLogEntry } from '../../../core/models/audit.model';
 import { WhatsAppBridgeService } from '../../../core/services/whatsapp-bridge.service';
+import { SoundService } from '../../../core/services/sound.service';
 import {
   DEFAULT_WA_BILL_TEMPLATE,
   getWhatsAppPhoneDigits,
@@ -1086,7 +1087,7 @@ interface WhatsAppOutboxSummary {
 
                 <!-- Apple Switch Tiles for Mechanics -->
                 <div class="apple-switches-grid">
-                  <label class="apple-switch-tile">
+                  <label class="apple-switch-tile" [class.is-active]="printerConfig().autoCut">
                     <div class="switch-tile-left">
                       <div class="tile-icon-box">
                         <i class="ph ph-scissors"></i>
@@ -1111,7 +1112,7 @@ interface WhatsAppOutboxSummary {
                     </div>
                   </label>
 
-                  <label class="apple-switch-tile">
+                  <label class="apple-switch-tile" [class.is-active]="printerConfig().autoCut">
                     <div class="switch-tile-left">
                       <div class="tile-icon-box">
                         <i class="ph ph-vault"></i>
@@ -1138,7 +1139,7 @@ interface WhatsAppOutboxSummary {
                     </div>
                   </label>
 
-                  <label class="apple-switch-tile">
+                  <label class="apple-switch-tile" [class.is-active]="printerConfig().autoCut">
                     <div class="switch-tile-left">
                       <div class="tile-icon-box">
                         <i class="ph ph-cooking-pot"></i>
@@ -1166,7 +1167,7 @@ interface WhatsAppOutboxSummary {
                     </div>
                   </label>
 
-                  <label class="apple-switch-tile">
+                  <label class="apple-switch-tile" [class.is-active]="printerConfig().autoCut">
                     <div class="switch-tile-left">
                       <div class="tile-icon-box">
                         <i class="ph ph-receipt"></i>
@@ -1295,10 +1296,10 @@ interface WhatsAppOutboxSummary {
                       </p>
                     </div>
                   </div>
-                  <div class="flex items-center gap-2">
+                  <div class="hw-queue-actions">
                     <button
                       type="button"
-                      class="btn btn-secondary btn-sm"
+                      class="btn btn-secondary btn-sm pill-btn"
                       (click)="loadPrintQueue()"
                       [disabled]="isLoadingPrintQueue()"
                     >
@@ -1307,7 +1308,7 @@ interface WhatsAppOutboxSummary {
                     </button>
                     <button
                       type="button"
-                      class="btn btn-primary btn-sm"
+                      class="btn btn-primary btn-sm pill-btn"
                       (click)="retryPrintQueue()"
                       [disabled]="
                         isRetryingPrintQueue() ||
@@ -1320,20 +1321,50 @@ interface WhatsAppOutboxSummary {
                   </div>
                 </div>
 
-                <div class="hw-summary-pills">
-                  <span class="hw-pill hw-pill-pending"
-                    >Pending: {{ printQueueSummary().pending }}</span
+                <div class="hw-metrics-strip">
+                  <div
+                    class="hw-metric-tile metric-pending"
+                    [class.has-count]="printQueueSummary().pending > 0"
                   >
-                  <span class="hw-pill hw-pill-failed"
-                    >Failed: {{ printQueueSummary().failed }}</span
+                    <span class="hw-metric-label">
+                      <span class="hw-metric-dot"></span>
+                      Pending
+                    </span>
+                    <strong class="hw-metric-val">{{ printQueueSummary().pending }}</strong>
+                  </div>
+                  <div
+                    class="hw-metric-tile metric-failed"
+                    [class.has-count]="printQueueSummary().failed > 0"
                   >
-                  <span class="hw-pill hw-pill-ok">Printed: {{ printQueueSummary().printed }}</span>
+                    <span class="hw-metric-label">
+                      <span class="hw-metric-dot"></span>
+                      Failed
+                    </span>
+                    <strong class="hw-metric-val">{{ printQueueSummary().failed }}</strong>
+                  </div>
+                  <div
+                    class="hw-metric-tile metric-ok"
+                    [class.has-count]="printQueueSummary().printed > 0"
+                  >
+                    <span class="hw-metric-label">
+                      <span class="hw-metric-dot"></span>
+                      Printed
+                    </span>
+                    <strong class="hw-metric-val">{{ printQueueSummary().printed }}</strong>
+                  </div>
                 </div>
 
                 @if (printQueueItems().length === 0) {
-                  <p class="text-xs text-muted" style="margin-top: 12px;">
-                    No print jobs recorded yet.
-                  </p>
+                  <div class="hw-empty-state">
+                    <div class="hw-empty-icon">
+                      <i class="ph ph-printer"></i>
+                    </div>
+                    <strong>No Print Jobs Queued</strong>
+                    <p>
+                      Failed or offline thermal print jobs will appear here automatically for
+                      one-click recovery.
+                    </p>
+                  </div>
                 } @else {
                   <div class="hw-queue-table-wrap">
                     <table class="hw-queue-table">
@@ -2199,6 +2230,136 @@ interface WhatsAppOutboxSummary {
                       </strong>
                     </div>
                   </div>
+                </div>
+              </div>
+              <!-- New Order Alert Sound Card -->
+              <div class="panel-box apple-card" style="grid-column: 1 / -1;">
+                <div class="panel-header-row">
+                  <div class="panel-title-group">
+                    <div class="panel-icon-wrap icon-blue">
+                      <i class="ph ph-speaker-high"></i>
+                    </div>
+                    <div class="panel-title-text">
+                      <h2 class="heading-card">New Order Alert Sound</h2>
+                      <p class="panel-subtitle">
+                        Choose from 8 built-in kitchen chimes or upload a custom audio file for
+                        incoming orders.
+                      </p>
+                    </div>
+                  </div>
+                  <div class="hw-queue-actions">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm pill-btn"
+                      (click)="soundService.toggleMute()"
+                    >
+                      <i
+                        class="ph"
+                        [class.ph-speaker-slash]="soundService.isMuted()"
+                        [class.ph-speaker-high]="!soundService.isMuted()"
+                      ></i>
+                      <span>{{ soundService.isMuted() ? 'Muted' : 'Sound On' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm pill-btn"
+                      (click)="soundService.playPreview()"
+                    >
+                      <i class="ph ph-play"></i>
+                      <span>Test Sound</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="sound-presets-grid">
+                  @for (preset of soundService.presets; track preset.id) {
+                    <button
+                      type="button"
+                      class="sound-preset-tile"
+                      [class.selected]="soundService.selectedSoundId() === preset.id"
+                      (click)="selectAndPreviewSound(preset.id)"
+                    >
+                      <div class="sound-preset-icon">
+                        <i class="ph ph-music-note"></i>
+                      </div>
+                      <div class="sound-preset-meta">
+                        <strong>{{ preset.label }}</strong>
+                        <span>{{ preset.subtitle }}</span>
+                      </div>
+                      @if (soundService.selectedSoundId() === preset.id) {
+                        <i class="ph ph-check-circle sound-preset-check"></i>
+                      }
+                    </button>
+                  }
+
+                  <!-- Custom File Tile -->
+                  <div
+                    class="sound-preset-tile sound-custom-tile"
+                    [class.selected]="soundService.selectedSoundId() === 'custom'"
+                    (click)="
+                      soundService.hasCustomSound()
+                        ? selectAndPreviewSound('custom')
+                        : customSoundInput.click()
+                    "
+                  >
+                    <div class="sound-preset-icon custom-icon">
+                      <i class="ph ph-upload-simple"></i>
+                    </div>
+                    <div class="sound-preset-meta">
+                      <strong>{{
+                        soundService.hasCustomSound()
+                          ? soundService.customSoundName()
+                          : 'Custom Audio File'
+                      }}</strong>
+                      <span>{{
+                        soundService.hasCustomSound()
+                          ? 'Click to preview or replace'
+                          : 'MP3, WAV, OGG (max 750 KB)'
+                      }}</span>
+                    </div>
+                    <div class="sound-custom-actions" (click)="$event.stopPropagation()">
+                      <input
+                        #customSoundInput
+                        type="file"
+                        accept="audio/*"
+                        style="display: none;"
+                        (change)="onCustomSoundFileSelected($event)"
+                      />
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-xs pill-btn"
+                        (click)="customSoundInput.click()"
+                      >
+                        {{ soundService.hasCustomSound() ? 'Change' : 'Browse' }}
+                      </button>
+                      @if (soundService.hasCustomSound()) {
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-xs pill-btn"
+                          (click)="soundService.clearCustomSound()"
+                          aria-label="Remove custom sound"
+                        >
+                          <i class="ph ph-trash"></i>
+                        </button>
+                      }
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sound-volume-row">
+                  <label class="form-label" for="alertVolumeRange" style="margin: 0;">
+                    <i class="ph ph-sliders-horizontal"></i>
+                    Alert Volume
+                  </label>
+                  <input
+                    id="alertVolumeRange"
+                    type="range"
+                    min="0"
+                    max="100"
+                    [value]="soundVolumePercent()"
+                    (input)="soundService.setVolume(+$any($event.target).value / 100)"
+                  />
+                  <span class="sound-volume-pct">{{ soundVolumePercent() }}%</span>
                 </div>
               </div>
             </div>
@@ -5985,7 +6146,9 @@ interface WhatsAppOutboxSummary {
       .audit-filter-chips {
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 6px;
+        max-width: 100%;
       }
 
       .audit-chip {
@@ -5996,6 +6159,7 @@ interface WhatsAppOutboxSummary {
         font-weight: 600;
         padding: 4px 10px;
         border-radius: 6px;
+        white-space: nowrap;
         cursor: pointer;
         transition: all 0.15s ease;
       }
@@ -7355,67 +7519,116 @@ interface WhatsAppOutboxSummary {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 14px;
         padding: 14px 16px;
         background: var(--color-surface);
         border: 1.5px solid var(--color-border);
-        border-radius: var(--radius-md);
+        border-radius: 14px;
         cursor: pointer;
-        transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        transition:
+          border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+          background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+          box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+          transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
         user-select: none;
 
         &:hover {
           border-color: var(--color-border-strong);
-          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
+          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
+        }
+
+        &:active {
+          transform: scale(0.992);
+        }
+
+        &.is-active,
+        &:has(input:checked) {
+          border-color: rgba(46, 125, 50, 0.38);
+          background: linear-gradient(
+            180deg,
+            rgba(46, 125, 50, 0.055) 0%,
+            rgba(46, 125, 50, 0.02) 100%
+          );
+          box-shadow: 0 2px 10px rgba(46, 125, 50, 0.07);
+
+          .tile-icon-box {
+            background: rgba(46, 125, 50, 0.13);
+            color: #2e7d32;
+            border-color: rgba(46, 125, 50, 0.24);
+          }
+
+          .hex-badge {
+            background: rgba(46, 125, 50, 0.1);
+            color: #1b5e20;
+            border-color: rgba(46, 125, 50, 0.22);
+          }
         }
 
         .switch-tile-left {
           display: flex;
           align-items: center;
           gap: 12px;
+          min-width: 0;
         }
 
         .tile-icon-box {
-          width: 34px;
-          height: 34px;
-          border-radius: 8px;
+          flex-shrink: 0;
+          width: 38px;
+          height: 38px;
+          border-radius: 10px;
           background: rgba(0, 0, 0, 0.04);
+          border: 1px solid var(--color-border);
           display: flex;
           align-items: center;
           justify-content: center;
           font-size: 1.125rem;
           color: var(--color-text-primary);
+          transition:
+            background-color 0.2s ease,
+            color 0.2s ease,
+            border-color 0.2s ease;
         }
 
         .tile-meta {
           display: flex;
           flex-direction: column;
-          gap: 2px;
+          gap: 3px;
+          min-width: 0;
         }
 
         .tile-title-row {
           display: flex;
           align-items: center;
+          flex-wrap: wrap;
           gap: 8px;
 
           strong {
-            font-size: 0.8125rem;
+            font-size: 0.84375rem;
             font-weight: 700;
+            letter-spacing: -0.01em;
             color: var(--color-text-primary);
           }
         }
 
         .hex-badge {
-          font-family: monospace;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           font-size: 0.6875rem;
           font-weight: 600;
-          padding: 1px 6px;
-          border-radius: 4px;
-          background: rgba(0, 0, 0, 0.06);
+          letter-spacing: 0.02em;
+          padding: 2px 7px;
+          border-radius: 6px;
+          background: rgba(0, 0, 0, 0.045);
+          border: 1px solid var(--color-border);
           color: var(--color-text-secondary);
+          transition:
+            background-color 0.2s ease,
+            color 0.2s ease,
+            border-color 0.2s ease;
         }
 
         .tile-subtitle {
-          font-size: 0.6875rem;
+          font-size: 0.725rem;
+          line-height: 1.35;
           color: var(--color-text-muted);
         }
       }
@@ -7967,6 +8180,272 @@ interface WhatsAppOutboxSummary {
         margin-top: 12px;
       }
 
+      .sound-presets-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+        gap: 10px;
+        margin-top: 16px;
+      }
+
+      .sound-preset-tile {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        border: 1.5px solid var(--color-border);
+        background: var(--color-surface);
+        text-align: left;
+        cursor: pointer;
+        transition:
+          border-color 0.2s ease,
+          background-color 0.2s ease,
+          transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+
+        &:hover {
+          border-color: var(--color-border-strong);
+        }
+
+        &:active {
+          transform: scale(0.985);
+        }
+
+        &.selected {
+          border-color: var(--color-primary);
+          background: rgba(194, 24, 7, 0.05);
+
+          .sound-preset-icon {
+            background: rgba(194, 24, 7, 0.12);
+            color: var(--color-primary);
+          }
+        }
+      }
+
+      .sound-preset-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        background: rgba(0, 0, 0, 0.045);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1rem;
+        color: var(--color-text-secondary);
+        flex-shrink: 0;
+      }
+
+      .sound-preset-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
+
+        strong {
+          font-size: 0.8125rem;
+          font-weight: 700;
+          color: var(--color-text-primary);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        span {
+          font-size: 0.6875rem;
+          color: var(--color-text-muted);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+      }
+
+      .sound-preset-check {
+        font-size: 1.1rem;
+        color: var(--color-primary);
+        flex-shrink: 0;
+      }
+
+      .sound-custom-tile {
+        grid-column: 1 / -1;
+      }
+
+      .sound-custom-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .sound-volume-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-top: 16px;
+        padding-top: 14px;
+        border-top: 1px solid var(--color-border-subtle);
+
+        input[type='range'] {
+          flex: 1;
+          accent-color: var(--color-primary);
+          cursor: pointer;
+        }
+
+        .sound-volume-pct {
+          min-width: 40px;
+          text-align: right;
+          font-size: 0.8125rem;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+          color: var(--color-text-primary);
+        }
+      }
+
+      .hw-queue-card {
+        padding: 24px !important;
+        margin-top: 8px;
+
+        .panel-header-row {
+          gap: 16px;
+          margin-bottom: 18px;
+          align-items: center;
+          flex-wrap: wrap;
+        }
+      }
+
+      .hw-queue-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-left: auto;
+        flex-shrink: 0;
+
+        .btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 8px 14px;
+          white-space: nowrap;
+        }
+      }
+
+      .hw-metrics-strip {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+        margin-top: 16px;
+
+        @media (max-width: 640px) {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .hw-metric-tile {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 16px;
+        border-radius: 12px;
+        border: 1px solid var(--color-border);
+        background: var(--color-surface);
+        transition:
+          border-color 0.2s ease,
+          background-color 0.2s ease;
+
+        .hw-metric-label {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          font-size: 0.75rem;
+          font-weight: 600;
+          color: var(--color-text-secondary);
+        }
+
+        .hw-metric-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          background: var(--color-text-muted);
+        }
+
+        .hw-metric-val {
+          font-size: 1.05rem;
+          font-weight: 800;
+          font-variant-numeric: tabular-nums;
+          color: var(--color-text-primary);
+        }
+
+        &.metric-pending {
+          .hw-metric-dot {
+            background: #f59e0b;
+          }
+          &.has-count {
+            border-color: rgba(245, 158, 11, 0.35);
+            background: rgba(245, 158, 11, 0.06);
+          }
+        }
+
+        &.metric-failed {
+          .hw-metric-dot {
+            background: #ef4444;
+          }
+          &.has-count {
+            border-color: rgba(239, 68, 68, 0.35);
+            background: rgba(239, 68, 68, 0.06);
+          }
+        }
+
+        &.metric-ok {
+          .hw-metric-dot {
+            background: #22c55e;
+          }
+          &.has-count {
+            border-color: rgba(34, 197, 94, 0.35);
+            background: rgba(34, 197, 94, 0.05);
+          }
+        }
+      }
+
+      .hw-empty-state {
+        margin-top: 14px;
+        padding: 24px 18px;
+        border-radius: 14px;
+        border: 1.5px dashed var(--color-border);
+        background: rgba(0, 0, 0, 0.015);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 6px;
+
+        .hw-empty-icon {
+          width: 40px;
+          height: 40px;
+          border-radius: 12px;
+          background: rgba(59, 130, 246, 0.08);
+          color: #2563eb;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 1.25rem;
+          margin-bottom: 2px;
+        }
+
+        strong {
+          font-size: 0.875rem;
+          font-weight: 700;
+          color: var(--color-text-primary);
+        }
+
+        p {
+          margin: 0;
+          max-width: 380px;
+          font-size: 0.75rem;
+          line-height: 1.4;
+          color: var(--color-text-muted);
+        }
+      }
+
       .hw-summary-pills {
         display: flex;
         flex-wrap: wrap;
@@ -8073,6 +8552,7 @@ export class SettingsComponent implements OnInit {
   auth = inject(AdminAuthService);
   thermalPrinter = inject(ThermalPrinterService);
   readonly whatsAppBridge = inject(WhatsAppBridgeService);
+  readonly soundService = inject(SoundService);
   private route = inject(ActivatedRoute);
 
   disconnectWhatsApp(): void {
@@ -8240,6 +8720,38 @@ export class SettingsComponent implements OnInit {
     this.profile.pickupBufferMinutes = mins;
   }
 
+  soundVolumePercent(): number {
+    return Math.round(this.soundService.volume() * 100);
+  }
+
+  selectAndPreviewSound(id: string): void {
+    this.soundService.selectSound(id);
+    this.soundService.playPreview(id);
+  }
+
+  onCustomSoundFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (!file) return;
+    if (file.size > 750 * 1024) {
+      this.toastService.warning('Please select an audio file smaller than 750 KB.');
+      input.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (this.soundService.setCustomSound(file.name, dataUrl)) {
+        this.soundService.playPreview('custom');
+        this.toastService.success(`Custom alert sound set to ${file.name}`);
+      } else {
+        this.toastService.error('Unsupported or oversized audio file.');
+      }
+    };
+    reader.readAsDataURL(file);
+    input.value = '';
+  }
+
   settingsSearchQuery = signal<string>('');
 
   navItems = [
@@ -8265,7 +8777,7 @@ export class SettingsComponent implements OnInit {
       label: 'Kitchen Pacing & Service',
       icon: 'ph-cooking-pot',
       keywords:
-        'kitchen service dispatch table ordering dine in takeaway counter prep time preparation buffer minimum spend pacing rules',
+        'kitchen service dispatch table ordering dine in takeaway counter prep time preparation buffer minimum spend pacing rules sound chime bell alert audio notification',
     },
     {
       id: 'printer' as SettingsTab,

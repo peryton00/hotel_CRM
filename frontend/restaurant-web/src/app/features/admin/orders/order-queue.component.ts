@@ -2041,31 +2041,41 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                     </div>
                   </div>
 
-                  <label
-                    >Divide by
-                    <select class="form-control" [(ngModel)]="splitKind">
+                  <div class="form-group" style="margin-top: 10px;">
+                    <label class="form-label" for="splitKindSelect">Divide by</label>
+                    <select id="splitKindSelect" class="form-select" [(ngModel)]="splitKind">
                       <option value="equal">Equal shares</option>
                       <option value="custom">Custom amounts</option>
                       <option value="item">Items</option>
-                    </select></label
-                  >
+                    </select>
+                  </div>
                   @if (splitKind === 'item') {
-                    @for (round of ord.sessionRounds ?? [ord]; track round.id) {
-                      <strong>Round {{ $index + 1 }}</strong>
-                      @for (item of round.items; track item.id) {
-                        @for (unit of units(item.quantity); track unit) {
-                          <label style="display:flex;justify-content:space-between;gap:8px"
-                            >{{ item.name }} #{{ unit + 1 }} · {{ item.unitPrice | currencyInr }}
-                            <select [(ngModel)]="owners[item.id + '-' + unit]">
-                              <option [ngValue]="undefined">Assign guest</option>
-                              @for (idx of getSplitPreviewIndices(); track idx) {
-                                <option [ngValue]="idx + 1">Part {{ idx + 1 }}</option>
-                              }
-                            </select></label
-                          >
+                    <div style="display: flex; flex-direction: column; gap: 8px; margin: 10px 0;">
+                      @for (round of ord.sessionRounds ?? [ord]; track round.id) {
+                        <strong class="text-xs text-muted">Round {{ $index + 1 }}</strong>
+                        @for (item of round.items; track item.id) {
+                          @for (unit of units(item.quantity); track unit) {
+                            <label
+                              style="display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.8125rem;"
+                            >
+                              <span>
+                                {{ item.name }} #{{ unit + 1 }} · {{ item.unitPrice | currencyInr }}
+                              </span>
+                              <select
+                                class="form-select"
+                                style="width: auto; min-width: 140px;"
+                                [(ngModel)]="owners[item.id + '-' + unit]"
+                              >
+                                <option [ngValue]="undefined">Assign guest</option>
+                                @for (idx of getSplitPreviewIndices(); track idx) {
+                                  <option [ngValue]="idx + 1">Part {{ idx + 1 }}</option>
+                                }
+                              </select>
+                            </label>
+                          }
                         }
                       }
-                    }
+                    </div>
                   }
                   <div class="split-preview-grid">
                     @for (idx of getSplitPreviewIndices(); track idx) {
@@ -2074,9 +2084,10 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                         @if (splitKind === 'custom') {
                           <input
                             type="number"
+                            class="form-input"
                             min="0.01"
                             step="0.01"
-                            style="width:100%"
+                            style="width: 100%; margin-top: 4px; text-align: center;"
                             [attr.aria-label]="'Amount for part ' + (idx + 1)"
                             [(ngModel)]="customShares[idx]"
                           />
