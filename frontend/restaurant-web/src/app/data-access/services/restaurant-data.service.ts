@@ -1385,7 +1385,9 @@ export class RestaurantDataService {
     }
 
     this.api.put<any>(`/orders/${order.id}/items`, payload).subscribe({
-      next: () => {},
+      next: (res) => {
+        this.applyServerOrderSnapshot(res);
+      },
       error: (err) => {
         if (this.isConnectionOffline(err)) {
           this.queueOfflineAction({
@@ -3691,6 +3693,15 @@ export class RestaurantDataService {
       );
   }
 
+  private applyServerOrderSnapshot(res: any): Order | null {
+    const raw = res?.order || res;
+    if (!raw?.id) return null;
+    const mapped = this.mapApiOrder(raw);
+    this.orders.update((orders) => orders.map((o) => (o.id === mapped.id ? mapped : o)));
+    this.saveLocal('orders', this.orders());
+    return mapped;
+  }
+
   async splitSession(
     rounds: Order[],
     ways: number,
@@ -3698,10 +3709,55 @@ export class RestaurantDataService {
     coupon?: string,
     allocation: { amounts_paise?: number[]; item_allocations?: Record<string, unknown[]> } = {},
   ) {
+    let payloadAllocation = allocation;
+    if (allocation.item_allocations) {
+      const hasSyntheticId = Object.values(allocation.item_allocations)
+        .flat()
+        .some((a: any) => !this.isValidUuid(a?.order_item_id));
+      if (hasSyntheticId) {
+        const refreshed = await Promise.all(
+          rounds.map((r) =>
+            this.isValidUuid(r.id)
+              ? firstValueFrom(this.api.get<any>(`/orders/${r.id}`)).then(
+                  (res) => this.applyServerOrderSnapshot(res) ?? r,
+                  () => r,
+                )
+              : Promise.resolve(r),
+          ),
+        );
+        const byOldName = new Map<string, string>();
+        for (const r of refreshed) {
+          for (const it of r.items) {
+            if (this.isValidUuid(it.id)) {
+              byOldName.set(`${r.id}:${it.menuItemId || it.name}`, it.id);
+            }
+          }
+        }
+        const remapped: Record<string, unknown[]> = {};
+        for (const [oid, list] of Object.entries(allocation.item_allocations)) {
+          const origRound = rounds.find((r) => r.id === oid);
+          remapped[oid] = (list as any[]).map((entry) => {
+            if (this.isValidUuid(entry?.order_item_id)) return entry;
+            const origItem = origRound?.items.find((i) => i.id === entry?.order_item_id);
+            const resolvedId = origItem
+              ? byOldName.get(`${oid}:${origItem.menuItemId || origItem.name}`)
+              : undefined;
+            if (!resolvedId) {
+              throw new Error(
+                'Order items are still syncing. Please wait a moment or refresh before splitting.',
+              );
+            }
+            return { ...entry, order_item_id: resolvedId };
+          });
+        }
+        payloadAllocation = { ...allocation, item_allocations: remapped };
+      }
+    }
+
     const result = await firstValueFrom(
       this.api.post<{ order: any; shares: any[] }[]>('/session-split', {
         order_ids: rounds.map((round) => round.id),
-        ...allocation,
+        ...payloadAllocation,
         ways,
         discount_paise: discount === undefined ? undefined : Math.round(discount * 100),
         coupon_code: coupon || undefined,
@@ -4151,7 +4207,8 @@ export class RestaurantDataService {
         const payload = { ...item.payload };
         delete payload.table_id;
         this.api.put<any>(`/orders/${item.orderId}/items`, payload).subscribe({
-          next: () => {
+          next: (res) => {
+            this.applyServerOrderSnapshot(res);
             this.clearOfflineAction(item.id);
             processNext(index + 1);
           },
