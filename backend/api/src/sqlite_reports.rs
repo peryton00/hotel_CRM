@@ -306,7 +306,11 @@ pub(super) async fn staff_performance(
     ok(json!(rows))
 }
 
-fn parse_pnl_bound(raw: Option<String>, is_end: bool, fallback: DateTime<Utc>) -> Result<(DateTime<Utc>, String), AppError> {
+fn parse_pnl_bound(
+    raw: Option<String>,
+    is_end: bool,
+    fallback: DateTime<Utc>,
+) -> Result<(DateTime<Utc>, String), AppError> {
     let offset = Duration::minutes(330);
     let Some(val) = raw.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else {
         return Ok((fallback, (fallback + offset).format("%Y-%m-%d").to_string()));

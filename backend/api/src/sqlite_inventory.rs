@@ -30,7 +30,10 @@ pub(super) fn routes() -> Router<StaffState> {
         .route("/api/v1/inventory/low-stock", get(low_stock))
         .route("/api/v1/inventory/wastage", post(waste))
         .route("/api/v1/inventory/movements", get(movements))
-        .route("/api/v1/inventory/recipes", get(list_recipes).post(save_recipe))
+        .route(
+            "/api/v1/inventory/recipes",
+            get(list_recipes).post(save_recipe),
+        )
         .route(
             "/api/v1/inventory/recipes/:id",
             get(get_recipe).put(update_recipe).delete(delete_recipe),
@@ -286,7 +289,9 @@ async fn purchase(
     let (staff, _, _, _) = identity(&s, &h).await?;
     let rid = super::catalog_admin::manager(&s, &h).await?;
     if req.quantity <= 0. || req.cost_per_unit_paise.is_some_and(|v| v < 0) {
-        return Err(bad("Purchase quantity must be positive and cost non-negative"));
+        return Err(bad(
+            "Purchase quantity must be positive and cost non-negative",
+        ));
     }
     let mut tx = s.pool.begin_with("BEGIN IMMEDIATE").await?;
     if let Some(k) = &req.idempotency_key {
@@ -459,11 +464,13 @@ async fn waste(
     .bind(req.idempotency_key)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("UPDATE inventory_items SET current_stock=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
-        .bind(balance)
-        .bind(&item)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE inventory_items SET current_stock=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+    )
+    .bind(balance)
+    .bind(&item)
+    .execute(&mut *tx)
+    .await?;
     insert_movement(
         &mut tx,
         &rid,
@@ -532,12 +539,11 @@ async fn recipe_snapshot(
 async fn list_recipes(State(s): State<StaffState>, h: HeaderMap) -> Response {
     let (_, _, _, rid) = identity(&s, &h).await?;
     let mut tx = s.pool.begin().await?;
-    let ids: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM recipes WHERE restaurant_id=? ORDER BY created_at DESC",
-    )
-    .bind(&rid)
-    .fetch_all(&mut *tx)
-    .await?;
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM recipes WHERE restaurant_id=? ORDER BY created_at DESC")
+            .bind(&rid)
+            .fetch_all(&mut *tx)
+            .await?;
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         out.push(recipe_snapshot(&mut tx, &rid, &id).await?);
@@ -545,11 +551,7 @@ async fn list_recipes(State(s): State<StaffState>, h: HeaderMap) -> Response {
     Ok(Json(json!({"success": true, "data": out})))
 }
 
-async fn get_recipe(
-    State(s): State<StaffState>,
-    h: HeaderMap,
-    Path(id): Path<String>,
-) -> Response {
+async fn get_recipe(State(s): State<StaffState>, h: HeaderMap, Path(id): Path<String>) -> Response {
     let (_, _, _, rid) = identity(&s, &h).await?;
     let mut tx = s.pool.begin().await?;
     let recipe_id: String = sqlx::query_scalar(
@@ -572,7 +574,9 @@ async fn upsert_recipe_inner(
 ) -> Result<Value, AppError> {
     let yield_qty = req.yield_quantity.unwrap_or(1.0);
     if yield_qty <= 0. || req.ingredients.is_empty() {
-        return Err(bad("Recipe needs a positive yield and at least one ingredient"));
+        return Err(bad(
+            "Recipe needs a positive yield and at least one ingredient",
+        ));
     }
     let menu_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM menu_items WHERE restaurant_id=? AND id=?)",
@@ -599,13 +603,12 @@ async fn upsert_recipe_inner(
         InventoryService::convert_quantity(ing.quantity, &ing.unit_of_measure, &item_unit)?;
     }
 
-    let existing_id: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM recipes WHERE restaurant_id=? AND menu_item_id=?",
-    )
-    .bind(rid)
-    .bind(menu_item_id)
-    .fetch_optional(&mut *db)
-    .await?;
+    let existing_id: Option<String> =
+        sqlx::query_scalar("SELECT id FROM recipes WHERE restaurant_id=? AND menu_item_id=?")
+            .bind(rid)
+            .bind(menu_item_id)
+            .fetch_optional(&mut *db)
+            .await?;
     let recipe_id = match existing_id {
         Some(id) => {
             sqlx::query(
@@ -699,14 +702,12 @@ async fn delete_recipe(
     Path(id): Path<String>,
 ) -> Response {
     let rid = super::catalog_admin::manager(&s, &h).await?;
-    let res = sqlx::query(
-        "DELETE FROM recipes WHERE restaurant_id=? AND (id=? OR menu_item_id=?)",
-    )
-    .bind(&rid)
-    .bind(&id)
-    .bind(&id)
-    .execute(&s.pool)
-    .await?;
+    let res = sqlx::query("DELETE FROM recipes WHERE restaurant_id=? AND (id=? OR menu_item_id=?)")
+        .bind(&rid)
+        .bind(&id)
+        .bind(&id)
+        .execute(&s.pool)
+        .await?;
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound("Recipe not found".into()));
     }
@@ -820,11 +821,13 @@ async fn apply_order_delta(
     } else {
         -abs_cost
     };
-    sqlx::query("UPDATE inventory_items SET current_stock=?, updated_at=CURRENT_TIMESTAMP WHERE id=?")
-        .bind(new_stock)
-        .bind(item_id)
-        .execute(&mut *db)
-        .await?;
+    sqlx::query(
+        "UPDATE inventory_items SET current_stock=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+    )
+    .bind(new_stock)
+    .bind(item_id)
+    .execute(&mut *db)
+    .await?;
     insert_movement(
         db,
         rid,
@@ -891,11 +894,7 @@ pub(crate) async fn reconcile_order_edit(
     }
     let needed = compute_order_requirements(db, rid, order_id).await?;
     let consumed = net_order_consumption(db, rid, order_id).await?;
-    let keys: BTreeSet<String> = needed
-        .keys()
-        .chain(consumed.keys())
-        .cloned()
-        .collect();
+    let keys: BTreeSet<String> = needed.keys().chain(consumed.keys()).cloned().collect();
     for item_id in keys {
         let target = needed.get(&item_id).copied().unwrap_or(0.0);
         let already = consumed.get(&item_id).map(|v| v.0).unwrap_or(0.0);

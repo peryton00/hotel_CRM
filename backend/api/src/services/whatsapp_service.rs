@@ -449,10 +449,12 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query(include_str!("../../migrations_sqlite/023_whatsapp_print_queues.sql"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(include_str!(
+            "../../migrations_sqlite/023_whatsapp_print_queues.sql"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
         pool
     }
 
@@ -566,12 +568,11 @@ mod tests {
         .await
         .unwrap();
 
-        let status: String =
-            sqlx::query_scalar("SELECT status FROM whatsapp_outbox WHERE id = ?")
-                .bind(&id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let status: String = sqlx::query_scalar("SELECT status FROM whatsapp_outbox WHERE id = ?")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(status, "FAILED");
 
         // Manual retry reset -> succeeds on next run -> SENT

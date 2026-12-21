@@ -72,7 +72,8 @@ async fn validate_operating_hours(
         "UTC" | "Etc/UTC" => 0,
         _ => 5 * 3600 + 30 * 60,
     };
-    let offset = FixedOffset::east_opt(offset_secs).unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
+    let offset =
+        FixedOffset::east_opt(offset_secs).unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
     let local = reservation_time.with_timezone(&offset);
     let minutes = local.hour() * 60 + local.minute();
     let open_mins = open_h * 60 + open_m;
@@ -353,12 +354,19 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(&to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap();
         let token = body["data"]["token"].as_str().unwrap().to_string();
         (pool, app, token)
     }
 
-    async fn call(app: &Router, method: &str, path: &str, body: Value, token: &str) -> (u16, Value) {
+    async fn call(
+        app: &Router,
+        method: &str,
+        path: &str,
+        body: Value,
+        token: &str,
+    ) -> (u16, Value) {
         let mut req = Request::builder()
             .method(method)
             .uri(format!("/api/v1/{path}"))
@@ -368,7 +376,14 @@ mod tests {
         }
         let res = app
             .clone()
-            .oneshot(req.body(Body::from(if body.is_null() { String::new() } else { body.to_string() })).unwrap())
+            .oneshot(
+                req.body(Body::from(if body.is_null() {
+                    String::new()
+                } else {
+                    body.to_string()
+                }))
+                .unwrap(),
+            )
             .await
             .unwrap();
         let status = res.status().as_u16();
@@ -382,48 +397,121 @@ mod tests {
         let (pool, app, token) = setup_app().await;
 
         // 1. Phone normalization & deduplication across +91 / spaces / 0-prefix
-        let (s1, c1) = call(&app, "POST", "customers", json!({"name":"Asha","phone":"+91 98765-43210"}), &token).await;
+        let (s1, c1) = call(
+            &app,
+            "POST",
+            "customers",
+            json!({"name":"Asha","phone":"+91 98765-43210"}),
+            &token,
+        )
+        .await;
         assert_eq!(s1, 200, "{c1}");
-        let (s2, c2) = call(&app, "POST", "customers", json!({"name":"Asha Updated","phone":"09876543210"}), &token).await;
+        let (s2, c2) = call(
+            &app,
+            "POST",
+            "customers",
+            json!({"name":"Asha Updated","phone":"09876543210"}),
+            &token,
+        )
+        .await;
         assert_eq!(s2, 200, "{c2}");
         assert_eq!(c1["data"]["id"], c2["data"]["id"]);
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM customers WHERE phone='9876543210'").fetch_one(&pool).await.unwrap();
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM customers WHERE phone='9876543210'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(count, 1);
 
         // Configure 7-visit milestone reward
-        let (cs, coupon) = call(&app, "POST", "coupons", json!({
-            "code":"VISIT7","title":"7th Visit","discount_type":"fixed","discount_value":100.0
-        }), &token).await;
+        let (cs, coupon) = call(
+            &app,
+            "POST",
+            "coupons",
+            json!({
+                "code":"VISIT7","title":"7th Visit","discount_type":"fixed","discount_value":100.0
+            }),
+            &token,
+        )
+        .await;
         assert_eq!(cs, 200, "{coupon}");
-        let (ps, _) = call(&app, "PUT", "reward-policy", json!({
-            "targetVisits": 7, "couponCode": "VISIT7", "isActive": true
-        }), &token).await;
+        let (ps, _) = call(
+            &app,
+            "PUT",
+            "reward-policy",
+            json!({
+                "targetVisits": 7, "couponCode": "VISIT7", "isActive": true
+            }),
+            &token,
+        )
+        .await;
         assert_eq!(ps, 200);
 
         // 2. Cancelled order = 0 visits; unpaid multi-round = 0 visits until settled -> 1 visit
-        let (os, o_cancel) = call(&app, "POST", "orders", json!({
-            "order_type":"dine_in",
-            "table_id":"11111111-0000-0000-0000-000000000001",
-            "customer_phone":"9876543210",
-            "items":[{"menu_item_id":"33333333-0000-0000-0000-000000000001","quantity":1}]
-        }), &token).await;
+        let (os, o_cancel) = call(
+            &app,
+            "POST",
+            "orders",
+            json!({
+                "order_type":"dine_in",
+                "table_id":"11111111-0000-0000-0000-000000000001",
+                "customer_phone":"9876543210",
+                "items":[{"menu_item_id":"33333333-0000-0000-0000-000000000001","quantity":1}]
+            }),
+            &token,
+        )
+        .await;
         assert_eq!(os, 200, "{o_cancel}");
         let cancel_id = o_cancel["data"]["id"].as_str().unwrap();
-        assert_eq!(call(&app, "PUT", &format!("orders/{cancel_id}/status"), json!({"status":"CANCELLED"}), &token).await.0, 200);
-        let visits_after_cancel: i64 = sqlx::query_scalar("SELECT visit_count FROM customers WHERE id=?").bind(c1["data"]["id"].as_str().unwrap()).fetch_one(&pool).await.unwrap();
+        assert_eq!(
+            call(
+                &app,
+                "PUT",
+                &format!("orders/{cancel_id}/status"),
+                json!({"status":"CANCELLED"}),
+                &token
+            )
+            .await
+            .0,
+            200
+        );
+        let visits_after_cancel: i64 =
+            sqlx::query_scalar("SELECT visit_count FROM customers WHERE id=?")
+                .bind(c1["data"]["id"].as_str().unwrap())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(visits_after_cancel, 0);
 
         // Create 7 completed sessions (session 1 has 2 rounds -> still 1 visit)
         for round_idx in 0..7 {
-            let (s, o1) = call(&app, "POST", "orders", json!({
-                "order_type":"dine_in",
-                "table_id":"11111111-0000-0000-0000-000000000001",
-                "customer_phone":"+919876543210",
-                "items":[{"menu_item_id":"33333333-0000-0000-0000-000000000001","quantity":1}]
-            }), &token).await;
+            let (s, o1) = call(
+                &app,
+                "POST",
+                "orders",
+                json!({
+                    "order_type":"dine_in",
+                    "table_id":"11111111-0000-0000-0000-000000000001",
+                    "customer_phone":"+919876543210",
+                    "items":[{"menu_item_id":"33333333-0000-0000-0000-000000000001","quantity":1}]
+                }),
+                &token,
+            )
+            .await;
             assert_eq!(s, 200, "{o1}");
             let o1_id = o1["data"]["id"].as_str().unwrap();
-            assert_eq!(call(&app, "PUT", &format!("orders/{o1_id}/status"), json!({"status":"PREPARING"}), &token).await.0, 200);
+            assert_eq!(
+                call(
+                    &app,
+                    "PUT",
+                    &format!("orders/{o1_id}/status"),
+                    json!({"status":"PREPARING"}),
+                    &token
+                )
+                .await
+                .0,
+                200
+            );
             let session = o1["data"]["seating_session_id"].as_str().unwrap();
             if round_idx == 0 {
                 // Second round in the same seating session
@@ -436,7 +524,18 @@ mod tests {
                 }), &token).await;
                 assert_eq!(s_r2, 200, "{o2}");
                 let o2_id = o2["data"]["id"].as_str().unwrap();
-                assert_eq!(call(&app, "PUT", &format!("orders/{o2_id}/status"), json!({"status":"PREPARING"}), &token).await.0, 200);
+                assert_eq!(
+                    call(
+                        &app,
+                        "PUT",
+                        &format!("orders/{o2_id}/status"),
+                        json!({"status":"PREPARING"}),
+                        &token
+                    )
+                    .await
+                    .0,
+                    200
+                );
                 let (ss, settled) = call(&app, "POST", "session-settle", json!({
                     "session_id": session,
                     "payment_method": "cash",
@@ -447,10 +546,17 @@ mod tests {
                 }), &token).await;
                 assert_eq!(ss, 200, "{settled}");
             } else {
-                let (ss, settled) = call(&app, "POST", &format!("orders/{o1_id}/settle"), json!({
-                    "payment_method": "cash",
-                    "amount_paise": o1["data"]["total_amount_paise"]
-                }), &token).await;
+                let (ss, settled) = call(
+                    &app,
+                    "POST",
+                    &format!("orders/{o1_id}/settle"),
+                    json!({
+                        "payment_method": "cash",
+                        "amount_paise": o1["data"]["total_amount_paise"]
+                    }),
+                    &token,
+                )
+                .await;
                 assert_eq!(ss, 200, "{settled}");
             }
         }
@@ -462,52 +568,91 @@ mod tests {
             .unwrap();
         assert_eq!(visits, 7);
 
-        let wallet_max: i64 = sqlx::query_scalar("SELECT max_redemptions FROM reward_wallet WHERE customer_id=?")
-            .bind(c1["data"]["id"].as_str().unwrap())
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let wallet_max: i64 =
+            sqlx::query_scalar("SELECT max_redemptions FROM reward_wallet WHERE customer_id=?")
+                .bind(c1["data"]["id"].as_str().unwrap())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(wallet_max, 1);
 
         // Simulate visit_count bouncing 7 -> 6 -> 7; milestone 7 must NOT be issued a second time.
-        sqlx::query("UPDATE customers SET visit_count=6 WHERE id=?").bind(c1["data"]["id"].as_str().unwrap()).execute(&pool).await.unwrap();
-        sqlx::query("UPDATE customers SET visit_count=7 WHERE id=?").bind(c1["data"]["id"].as_str().unwrap()).execute(&pool).await.unwrap();
-        let wallet_max_after_bounce: i64 = sqlx::query_scalar("SELECT max_redemptions FROM reward_wallet WHERE customer_id=?")
+        sqlx::query("UPDATE customers SET visit_count=6 WHERE id=?")
             .bind(c1["data"]["id"].as_str().unwrap())
-            .fetch_one(&pool)
+            .execute(&pool)
             .await
             .unwrap();
+        sqlx::query("UPDATE customers SET visit_count=7 WHERE id=?")
+            .bind(c1["data"]["id"].as_str().unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let wallet_max_after_bounce: i64 =
+            sqlx::query_scalar("SELECT max_redemptions FROM reward_wallet WHERE customer_id=?")
+                .bind(c1["data"]["id"].as_str().unwrap())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(wallet_max_after_bounce, 1);
     }
 
     #[tokio::test]
     async fn fractional_points_carry_forward_and_refund_reverses_spend_and_points() {
         let (pool, app, token) = setup_app().await;
-        let (_, cust) = call(&app, "POST", "customers", json!({"name":"Ravi","phone":"9123456780"}), &token).await;
+        let (_, cust) = call(
+            &app,
+            "POST",
+            "customers",
+            json!({"name":"Ravi","phone":"9123456780"}),
+            &token,
+        )
+        .await;
         let cid = cust["data"]["id"].as_str().unwrap();
 
-        let (_, o1) = call(&app, "POST", "orders", json!({
-            "order_type":"takeaway",
-            "customer_phone":"9123456780",
-            "items":[{"menu_item_id":"33333333-0000-0000-0000-000000000001","quantity":1}]
-        }), &token).await;
+        let (_, o1) = call(
+            &app,
+            "POST",
+            "orders",
+            json!({
+                "order_type":"takeaway",
+                "customer_phone":"9123456780",
+                "items":[{"menu_item_id":"33333333-0000-0000-0000-000000000001","quantity":1}]
+            }),
+            &token,
+        )
+        .await;
         let oid = o1["data"]["id"].as_str().unwrap();
 
         // Post two fractional payments of 550 paise each: 550 -> 0 pts, +550 = 1100 -> 1 pt
         sqlx::query("INSERT INTO payments(id,restaurant_id,order_id,amount_paise,payment_method,status,idempotency_key) VALUES(?1,(SELECT restaurant_id FROM orders WHERE id=?2),?2,550,'cash','COMPLETED',?1)")
             .bind(Uuid::new_v4().to_string()).bind(oid).execute(&pool).await.unwrap();
-        let p1: (i64, i64) = sqlx::query_as("SELECT total_spend_paise, loyalty_points FROM customers WHERE id=?").bind(cid).fetch_one(&pool).await.unwrap();
+        let p1: (i64, i64) =
+            sqlx::query_as("SELECT total_spend_paise, loyalty_points FROM customers WHERE id=?")
+                .bind(cid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(p1, (550, 0));
 
         sqlx::query("INSERT INTO payments(id,restaurant_id,order_id,amount_paise,payment_method,status,idempotency_key) VALUES(?1,(SELECT restaurant_id FROM orders WHERE id=?2),?2,550,'cash','COMPLETED',?1)")
             .bind(Uuid::new_v4().to_string()).bind(oid).execute(&pool).await.unwrap();
-        let p2: (i64, i64) = sqlx::query_as("SELECT total_spend_paise, loyalty_points FROM customers WHERE id=?").bind(cid).fetch_one(&pool).await.unwrap();
+        let p2: (i64, i64) =
+            sqlx::query_as("SELECT total_spend_paise, loyalty_points FROM customers WHERE id=?")
+                .bind(cid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(p2, (1100, 1));
 
         // Refund 550 paise -> spend drops to 550, points drop to 0
         sqlx::query("INSERT INTO refunds(id,restaurant_id,order_id,refund_amount_paise,refund_method,reason,status,idempotency_key,requested_at,created_at,updated_at) VALUES(?1,(SELECT restaurant_id FROM orders WHERE id=?2),?2,550,'cash','Test reversal','completed',?1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
             .bind(Uuid::new_v4().to_string()).bind(oid).execute(&pool).await.unwrap();
-        let after_refund: (i64, i64) = sqlx::query_as("SELECT total_spend_paise, loyalty_points FROM customers WHERE id=?").bind(cid).fetch_one(&pool).await.unwrap();
+        let after_refund: (i64, i64) =
+            sqlx::query_as("SELECT total_spend_paise, loyalty_points FROM customers WHERE id=?")
+                .bind(cid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(after_refund, (550, 0));
     }
 
@@ -519,33 +664,65 @@ mod tests {
         }), &token).await;
         assert_eq!(cs, 200);
 
-        let (_, o1) = call(&app, "POST", "orders", json!({
-            "order_type":"dine_in",
-            "table_id":"11111111-0000-0000-0000-000000000001",
-            "customer_phone":"9876501234",
-            "items":[{"menu_item_id":"33333333-0000-0000-0000-000000000001","quantity":1}]
-        }), &token).await;
+        let (_, o1) = call(
+            &app,
+            "POST",
+            "orders",
+            json!({
+                "order_type":"dine_in",
+                "table_id":"11111111-0000-0000-0000-000000000001",
+                "customer_phone":"9876501234",
+                "items":[{"menu_item_id":"33333333-0000-0000-0000-000000000001","quantity":1}]
+            }),
+            &token,
+        )
+        .await;
         let o1_id = o1["data"]["id"].as_str().unwrap();
         let subtotal = o1["data"]["subtotal_paise"].as_i64().unwrap();
         let expected_total = crate::services::order_service::OrderService::calculate_bill(
             subtotal, 5000, 5.0, 0.0, true,
         )
         .final_amount_paise;
-        assert_eq!(call(&app, "PUT", &format!("orders/{o1_id}/status"), json!({"status":"PREPARING"}), &token).await.0, 200);
-        let (ss, settle1) = call(&app, "POST", &format!("orders/{o1_id}/settle"), json!({
-            "payment_method": "cash",
-            "amount_paise": expected_total,
-            "discount_paise": 5000,
-            "applied_coupon_code": "ONCEONLY"
-        }), &token).await;
+        assert_eq!(
+            call(
+                &app,
+                "PUT",
+                &format!("orders/{o1_id}/status"),
+                json!({"status":"PREPARING"}),
+                &token
+            )
+            .await
+            .0,
+            200
+        );
+        let (ss, settle1) = call(
+            &app,
+            "POST",
+            &format!("orders/{o1_id}/settle"),
+            json!({
+                "payment_method": "cash",
+                "amount_paise": expected_total,
+                "discount_paise": 5000,
+                "applied_coupon_code": "ONCEONLY"
+            }),
+            &token,
+        )
+        .await;
         assert_eq!(ss, 200, "{settle1}");
 
         // Second validation with differently formatted phone for same customer must be rejected
-        let (vs, val) = call(&app, "POST", "coupons/validate", json!({
-            "code":"ONCEONLY",
-            "order_amount_paise": 50000,
-            "customer_phone": "+91 98765-01234"
-        }), &token).await;
+        let (vs, val) = call(
+            &app,
+            "POST",
+            "coupons/validate",
+            json!({
+                "code":"ONCEONLY",
+                "order_amount_paise": 50000,
+                "customer_phone": "+91 98765-01234"
+            }),
+            &token,
+        )
+        .await;
         assert_eq!(vs, 200);
         assert_eq!(val["data"]["is_valid"], false);
     }
@@ -554,43 +731,71 @@ mod tests {
     async fn reservation_validates_operating_hours_and_table_conflicts() {
         let (_pool, app, token) = setup_app().await;
         // 20:00 UTC = 01:30 IST -> outside 08:00 - 23:00
-        let (closed_status, _) = call(&app, "POST", "reservations", json!({
-            "table_id":"11111111-0000-0000-0000-000000000001",
-            "customer_name":"Late Guest",
-            "customer_phone":"9876543210",
-            "guest_count":2,
-            "reservation_time":"2026-12-22T20:00:00Z"
-        }), &token).await;
+        let (closed_status, _) = call(
+            &app,
+            "POST",
+            "reservations",
+            json!({
+                "table_id":"11111111-0000-0000-0000-000000000001",
+                "customer_name":"Late Guest",
+                "customer_phone":"9876543210",
+                "guest_count":2,
+                "reservation_time":"2026-12-22T20:00:00Z"
+            }),
+            &token,
+        )
+        .await;
         assert_eq!(closed_status, 400);
 
         // 13:30 UTC = 19:00 IST -> inside 08:00 - 23:00
-        let (ok_status, r1) = call(&app, "POST", "reservations", json!({
-            "table_id":"11111111-0000-0000-0000-000000000001",
-            "customer_name":"Evening Guest",
-            "customer_phone":"9876543210",
-            "guest_count":2,
-            "reservation_time":"2026-12-22T13:30:00Z"
-        }), &token).await;
+        let (ok_status, r1) = call(
+            &app,
+            "POST",
+            "reservations",
+            json!({
+                "table_id":"11111111-0000-0000-0000-000000000001",
+                "customer_name":"Evening Guest",
+                "customer_phone":"9876543210",
+                "guest_count":2,
+                "reservation_time":"2026-12-22T13:30:00Z"
+            }),
+            &token,
+        )
+        .await;
         assert_eq!(ok_status, 200, "{r1}");
 
         // Overlapping reservation on same table within 90 minutes -> 409 Conflict
-        let (conflict_status, _) = call(&app, "POST", "reservations", json!({
-            "table_id":"11111111-0000-0000-0000-000000000001",
-            "customer_name":"Second Guest",
-            "customer_phone":"9876543211",
-            "guest_count":4,
-            "reservation_time":"2026-12-22T14:00:00Z"
-        }), &token).await;
+        let (conflict_status, _) = call(
+            &app,
+            "POST",
+            "reservations",
+            json!({
+                "table_id":"11111111-0000-0000-0000-000000000001",
+                "customer_name":"Second Guest",
+                "customer_phone":"9876543211",
+                "guest_count":4,
+                "reservation_time":"2026-12-22T14:00:00Z"
+            }),
+            &token,
+        )
+        .await;
         assert_eq!(conflict_status, 409);
 
         // Non-overlapping reservation (>90 minutes later) succeeds
-        let (later_status, _) = call(&app, "POST", "reservations", json!({
-            "table_id":"11111111-0000-0000-0000-000000000001",
-            "customer_name":"Late Evening Guest",
-            "customer_phone":"9876543212",
-            "guest_count":2,
-            "reservation_time":"2026-12-22T15:30:00Z"
-        }), &token).await;
+        let (later_status, _) = call(
+            &app,
+            "POST",
+            "reservations",
+            json!({
+                "table_id":"11111111-0000-0000-0000-000000000001",
+                "customer_name":"Late Evening Guest",
+                "customer_phone":"9876543212",
+                "guest_count":2,
+                "reservation_time":"2026-12-22T15:30:00Z"
+            }),
+            &token,
+        )
+        .await;
         assert_eq!(later_status, 200);
     }
 }

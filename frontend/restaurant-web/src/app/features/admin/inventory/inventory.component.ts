@@ -245,7 +245,10 @@ interface PurchaseOrderDto {
             </div>
             <div>
               <strong class="alert-banner-title">
-                {{ lowStockAlerts().length }} ingredient{{ lowStockAlerts().length === 1 ? '' : 's' }} require restocking
+                {{ lowStockAlerts().length }} ingredient{{
+                  lowStockAlerts().length === 1 ? '' : 's'
+                }}
+                require restocking
               </strong>
               <div class="alert-banner-items">
                 @for (item of lowStockAlerts().slice(0, 5); track item.id) {
@@ -257,7 +260,9 @@ interface PurchaseOrderDto {
                     title="Click to restock {{ item.name }}"
                   >
                     <span>{{ item.name }}:</span>
-                    <strong>{{ item.currentStock }} / {{ item.minThreshold }} {{ item.unit }}</strong>
+                    <strong
+                      >{{ item.currentStock }} / {{ item.minThreshold }} {{ item.unit }}</strong
+                    >
                     <i class="ph ph-plus-circle"></i>
                   </button>
                 }
@@ -484,7 +489,9 @@ interface PurchaseOrderDto {
                           >
                             {{ ing.currentStock }} {{ ing.unit }}
                             @if (formatSecondaryUnit(ing.currentStock, ing.unit); as altUnit) {
-                              <span class="text-xs text-muted" style="font-weight: 500;">({{ altUnit }})</span>
+                              <span class="text-xs text-muted" style="font-weight: 500;"
+                                >({{ altUnit }})</span
+                              >
                             }
                           </span>
                           @if (getReservedQuantity(ing.id); as resQty) {
@@ -992,8 +999,8 @@ interface PurchaseOrderDto {
                       <div class="text-xs">
                         @for (it of po.items; track it.id) {
                           <div>
-                            {{ it.item_name }}: {{ it.quantity_ordered }} {{ it.unit_of_measure }}
-                            @ {{ it.unit_cost_paise / 100 | currencyInr }}
+                            {{ it.item_name }}: {{ it.quantity_ordered }} {{ it.unit_of_measure }} @
+                            {{ it.unit_cost_paise / 100 | currencyInr }}
                           </div>
                         }
                       </div>
@@ -1257,14 +1264,20 @@ interface PurchaseOrderDto {
                 <div class="form-group" style="width: 120px;">
                   <label class="form-label" for="restockUnit">Unit</label>
                   <select id="restockUnit" class="form-select" [(ngModel)]="restockForm.unit">
-                    @for (u of getCompatibleUnits(getIngredient(restockForm.ingredientId)?.unit); track u) {
+                    @for (
+                      u of getCompatibleUnits(getIngredient(restockForm.ingredientId)?.unit);
+                      track u
+                    ) {
                       <option [value]="u">{{ u }}</option>
                     }
                   </select>
                 </div>
 
                 <div class="form-group flex-1">
-                  <label class="form-label" for="restockPrice">Purchase Rate (INR / {{ getIngredient(restockForm.ingredientId)?.costUnit || 'unit' }})</label>
+                  <label class="form-label" for="restockPrice"
+                    >Purchase Rate (INR /
+                    {{ getIngredient(restockForm.ingredientId)?.costUnit || 'unit' }})</label
+                  >
                   <input
                     id="restockPrice"
                     type="number"
@@ -1393,7 +1406,10 @@ interface PurchaseOrderDto {
                 <div class="form-group" style="width: 120px;">
                   <label class="form-label" for="adjUnit">Unit</label>
                   <select id="adjUnit" class="form-select" [(ngModel)]="adjustForm.unit">
-                    @for (u of getCompatibleUnits(getIngredient(adjustForm.ingredientId)?.unit); track u) {
+                    @for (
+                      u of getCompatibleUnits(getIngredient(adjustForm.ingredientId)?.unit);
+                      track u
+                    ) {
                       <option [value]="u">{{ u }}</option>
                     }
                   </select>
@@ -1412,7 +1428,11 @@ interface PurchaseOrderDto {
 
               <div class="form-group">
                 <label class="form-label" for="adjReasonCat">Reason Category *</label>
-                <select id="adjReasonCat" class="form-select" [(ngModel)]="adjustForm.reasonCategory">
+                <select
+                  id="adjReasonCat"
+                  class="form-select"
+                  [(ngModel)]="adjustForm.reasonCategory"
+                >
                   @for (rc of getReasonCategoriesForType(adjustForm.type); track rc.value) {
                     <option [value]="rc.value">{{ rc.label }}</option>
                   }
@@ -1572,7 +1592,10 @@ interface PurchaseOrderDto {
                           </td>
                           <td>
                             <select class="form-select select-sm" [(ngModel)]="it.unit">
-                              @for (u of getCompatibleUnits(getIngredient(it.ingredientId)?.unit); track u) {
+                              @for (
+                                u of getCompatibleUnits(getIngredient(it.ingredientId)?.unit);
+                                track u
+                              ) {
                                 <option [value]="u">{{ u }}</option>
                               }
                             </select>
@@ -1639,7 +1662,10 @@ interface PurchaseOrderDto {
                   Purchase Price History — {{ targetIng.name }}
                 </h2>
                 <p class="text-xs text-muted">
-                  Current Rate: <strong>{{ targetIng.costPerUnit | currencyInr }} / {{ targetIng.costUnit }}</strong>
+                  Current Rate:
+                  <strong
+                    >{{ targetIng.costPerUnit | currencyInr }} / {{ targetIng.costUnit }}</strong
+                  >
                   @if (targetIng.supplierName) {
                     <span> • Supplier: {{ targetIng.supplierName }}</span>
                   }
@@ -1672,9 +1698,14 @@ interface PurchaseOrderDto {
                       @for (entry of selectedIngredientPriceHistory(); track entry.id) {
                         <tr>
                           <td class="text-sm text-muted">{{ entry.recordedAt | date: 'short' }}</td>
-                          <td><span class="badge badge-neutral">{{ entry.source }}</span></td>
+                          <td>
+                            <span class="badge badge-neutral">{{ entry.source }}</span>
+                          </td>
                           <td class="text-sm">
-                            @if (entry.previousPricePerUnit !== null && entry.previousPricePerUnit !== undefined) {
+                            @if (
+                              entry.previousPricePerUnit !== null &&
+                              entry.previousPricePerUnit !== undefined
+                            ) {
                               {{ entry.previousPricePerUnit | currencyInr }}/{{ entry.unit }}
                             } @else {
                               <span class="text-muted">—</span>
@@ -1686,10 +1717,7 @@ interface PurchaseOrderDto {
                           <td class="text-sm">
                             @if (entry.previousPricePerUnit && entry.previousPricePerUnit > 0) {
                               @let diff = entry.pricePerUnit - entry.previousPricePerUnit;
-                              <span
-                                [class.text-crimson]="diff > 0"
-                                [class.text-green]="diff < 0"
-                              >
+                              <span [class.text-crimson]="diff > 0" [class.text-green]="diff < 0">
                                 {{ diff > 0 ? '+' : '' }}{{ diff | currencyInr }}
                               </span>
                             } @else {
@@ -1713,7 +1741,9 @@ interface PurchaseOrderDto {
             </div>
 
             <div class="modal-footer">
-              <button class="btn btn-secondary" (click)="showPriceHistoryModal.set(false)">Close</button>
+              <button class="btn btn-secondary" (click)="showPriceHistoryModal.set(false)">
+                Close
+              </button>
               <button
                 class="btn btn-primary"
                 (click)="showPriceHistoryModal.set(false); openRestockModal(targetIng)"
@@ -1877,7 +1907,12 @@ interface PurchaseOrderDto {
       <!-- MODAL: ADD / EDIT SUPPLIER -->
       @if (showSupplierModal()) {
         <div class="modal-overlay" (click)="showSupplierModal.set(false)">
-          <div class="modal-card" (click)="$event.stopPropagation()" role="dialog" aria-modal="true">
+          <div
+            class="modal-card"
+            (click)="$event.stopPropagation()"
+            role="dialog"
+            aria-modal="true"
+          >
             <div class="modal-header">
               <div>
                 <h2 class="heading-card">
@@ -1943,11 +1978,7 @@ interface PurchaseOrderDto {
               <button class="apple-btn-secondary" (click)="showSupplierModal.set(false)">
                 Cancel
               </button>
-              <button
-                class="apple-btn-primary"
-                [disabled]="isSavingOps()"
-                (click)="saveSupplier()"
-              >
+              <button class="apple-btn-primary" [disabled]="isSavingOps()" (click)="saveSupplier()">
                 {{ editingSupplierId() ? 'Update Supplier' : 'Create Supplier' }}
               </button>
             </div>
@@ -1958,7 +1989,12 @@ interface PurchaseOrderDto {
       <!-- MODAL: PAY SUPPLIER -->
       @if (showPaySupplierModal() && paySupplierTarget(); as targetSup) {
         <div class="modal-overlay" (click)="showPaySupplierModal.set(false)">
-          <div class="modal-card" (click)="$event.stopPropagation()" role="dialog" aria-modal="true">
+          <div
+            class="modal-card"
+            (click)="$event.stopPropagation()"
+            role="dialog"
+            aria-modal="true"
+          >
             <div class="modal-header">
               <div>
                 <h2 class="heading-card">Pay Supplier: {{ targetSup.name }}</h2>
@@ -2073,7 +2109,10 @@ interface PurchaseOrderDto {
               </div>
 
               <div class="form-group">
-                <div class="row-actions" style="justify-content: space-between; margin-bottom: 8px;">
+                <div
+                  class="row-actions"
+                  style="justify-content: space-between; margin-bottom: 8px;"
+                >
                   <label class="form-label" style="margin: 0;">Order Items *</label>
                   <button type="button" class="apple-btn-secondary btn-xs" (click)="addPoLine()">
                     <i class="ph ph-plus"></i> Add Item
@@ -4241,7 +4280,11 @@ export class InventoryComponent {
     if (!ing || !this.adjustForm.delta) return null;
     if (this.adjustForm.unit === ing.unit) return null;
     try {
-      const absConverted = convertUnit(Math.abs(this.adjustForm.delta), this.adjustForm.unit, ing.unit);
+      const absConverted = convertUnit(
+        Math.abs(this.adjustForm.delta),
+        this.adjustForm.unit,
+        ing.unit,
+      );
       const signed = this.adjustForm.delta < 0 ? -absConverted : absConverted;
       return `(= ${signed > 0 ? '+' : ''}${signed} ${ing.unit})`;
     } catch {

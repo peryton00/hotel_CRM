@@ -2673,8 +2673,11 @@ import { environment } from '../../../../environments/environment';
                     <i class="ph ph-split-horizontal"></i>
                     <span
                       >This dining order is split into
-                      {{ getOrderSplitBills(ord.id).length }} individual bills.@if (getRemainingSplitBalance(ord.id) > 0) { Remaining: {{ getRemainingSplitBalance(ord.id) | currencyInr }}}</span
-                    >
+                      {{ getOrderSplitBills(ord.id).length }} individual bills.
+                      @if (getRemainingSplitBalance(ord.id) > 0) {
+                        Remaining: {{ getRemainingSplitBalance(ord.id) | currencyInr }}
+                      }
+                    </span>
                   </div>
 
                   <div class="split-cards-stream">

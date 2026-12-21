@@ -159,9 +159,7 @@ pub fn validate_backup_filename(name: &str) -> Result<(), BackupError> {
         || !name.ends_with(".sqlite3")
         || Path::new(name).file_name() != Some(OsStr::new(name))
     {
-        return Err(BackupError::InvalidInput(
-            "Invalid backup filename".into(),
-        ));
+        return Err(BackupError::InvalidInput("Invalid backup filename".into()));
     }
     Ok(())
 }
@@ -172,9 +170,7 @@ pub fn resolve_backup_file(data_dir: &Path, name: &str) -> Result<PathBuf, Backu
     let backup_dir = resolve_backup_dir(data_dir, &config)?;
     let path = backup_dir.join(name);
     if path.parent() != Some(backup_dir.as_path()) {
-        return Err(BackupError::InvalidInput(
-            "Invalid backup filename".into(),
-        ));
+        return Err(BackupError::InvalidInput("Invalid backup filename".into()));
     }
     if !path.is_file() {
         return Err(BackupError::NotFound(name.to_string()));
@@ -346,7 +342,9 @@ pub async fn create_backup(
     })
 }
 
-pub fn list_backups(data_dir: &Path) -> Result<(BackupConfig, PathBuf, Vec<BackupEntry>), BackupError> {
+pub fn list_backups(
+    data_dir: &Path,
+) -> Result<(BackupConfig, PathBuf, Vec<BackupEntry>), BackupError> {
     let config = load_config(data_dir);
     let backup_dir = resolve_backup_dir(data_dir, &config)?;
     let mut entries = Vec::new();
@@ -370,11 +368,7 @@ pub fn list_backups(data_dir: &Path) -> Result<(BackupConfig, PathBuf, Vec<Backu
                 .trim_start_matches(BACKUP_PREFIX)
                 .trim_end_matches(".sqlite3");
             // Format: YYYYMMDD-HHMMSS-mmm-<reason>
-            let reason = stem
-                .splitn(4, '-')
-                .nth(3)
-                .unwrap_or("backup")
-                .to_string();
+            let reason = stem.splitn(4, '-').nth(3).unwrap_or("backup").to_string();
             entries.push(BackupEntry {
                 name,
                 path: path.to_string_lossy().to_string(),
@@ -417,7 +411,9 @@ pub async fn restore_backup(
 
     let db_path = data_dir.join("restaurant.sqlite3");
     let safety_backup = if db_path.exists()
-        && std::fs::metadata(&db_path).map(|m| m.len() > 0).unwrap_or(false)
+        && std::fs::metadata(&db_path)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false)
     {
         let options = SqliteConnectOptions::new()
             .filename(&db_path)
@@ -451,7 +447,9 @@ pub async fn restore_backup(
     })
 }
 
-async fn apply_pending_restore(directory: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn apply_pending_restore(
+    directory: &Path,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stage_path = directory.join(RESTORE_STAGE_FILE);
     if !stage_path.exists() {
         return Ok(());
@@ -726,10 +724,12 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("restaurant-restore-{}", uuid::Uuid::new_v4()));
         let pool = open(&directory).await.unwrap();
-        sqlx::query("INSERT INTO restaurants (id, slug, name) VALUES ('r1', 'r1', 'Original Name')")
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO restaurants (id, slug, name) VALUES ('r1', 'r1', 'Original Name')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let backup = create_backup(&pool, &directory, "snapshot").await.unwrap();
 
         // Mutate live DB after backup

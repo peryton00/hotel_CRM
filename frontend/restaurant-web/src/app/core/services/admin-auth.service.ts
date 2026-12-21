@@ -139,7 +139,9 @@ export class AdminAuthService {
     return this.http
       .post<{ success: boolean; data?: { token: string; user: any }; error?: any }>(
         `${this.apiUrl}/auth/${firstAdmin ? 'setup' : 'login'}`,
-        cleanPhone ? { login_id: id, password: pwd, phone: cleanPhone } : { login_id: id, password: pwd },
+        cleanPhone
+          ? { login_id: id, password: pwd, phone: cleanPhone }
+          : { login_id: id, password: pwd },
       )
       .pipe(
         map((res) => {
@@ -183,18 +185,13 @@ export class AdminAuthService {
           of({
             success: false,
             message:
-              err.error?.error?.message ||
-              err.error?.message ||
-              'Failed to send OTP via WhatsApp.',
+              err.error?.error?.message || err.error?.message || 'Failed to send OTP via WhatsApp.',
           }),
         ),
       );
   }
 
-  verifyAdminOtp(
-    loginId: string,
-    otp: string,
-  ): Observable<{ success: boolean; message?: string }> {
+  verifyAdminOtp(loginId: string, otp: string): Observable<{ success: boolean; message?: string }> {
     return this.http
       .post<{ success: boolean; data?: { valid: boolean } }>(
         `${this.apiUrl}/auth/forgot-password/verify`,

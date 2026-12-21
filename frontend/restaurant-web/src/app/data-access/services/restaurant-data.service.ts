@@ -65,11 +65,7 @@ import { SoundService } from '../../core/services/sound.service';
 import { environment } from '../../../environments/environment';
 
 export type SyncConnectivityState =
-  | 'ONLINE'
-  | 'LOCAL_ONLY'
-  | 'SYNCING'
-  | 'SYNC_DELAYED'
-  | 'BACKEND_UNAVAILABLE';
+  'ONLINE' | 'LOCAL_ONLY' | 'SYNCING' | 'SYNC_DELAYED' | 'BACKEND_UNAVAILABLE';
 
 export interface BackendSyncStatus {
   configured: boolean;
@@ -290,11 +286,7 @@ export class RestaurantDataService {
     try {
       await firstValueFrom(
         this.http
-          .post(
-            `${environment.apiBaseUrl}/sync/retry`,
-            {},
-            { headers: this.getSyncAuthHeaders() },
-          )
+          .post(`${environment.apiBaseUrl}/sync/retry`, {}, { headers: this.getSyncAuthHeaders() })
           .pipe(timeout(8000)),
       );
       if (this.offlineOutbox().length > 0 && this.isOnline()) {
@@ -5207,7 +5199,8 @@ export class RestaurantDataService {
           previousPricePerUnit:
             r.previous_cost_paise !== undefined && r.previous_cost_paise !== null
               ? r.previous_cost_paise / 100
-              : r.previous_cost_per_unit_paise !== undefined && r.previous_cost_per_unit_paise !== null
+              : r.previous_cost_per_unit_paise !== undefined &&
+                  r.previous_cost_per_unit_paise !== null
                 ? r.previous_cost_per_unit_paise / 100
                 : (r.previousPricePerUnit ?? null),
           unit: r.unit_of_measure || r.unit || 'kg',

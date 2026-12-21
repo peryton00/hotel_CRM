@@ -17,7 +17,10 @@ use uuid::Uuid;
 
 pub(super) fn routes() -> Router<StaffState> {
     Router::new()
-        .route("/api/v1/suppliers", get(list_suppliers).post(create_supplier))
+        .route(
+            "/api/v1/suppliers",
+            get(list_suppliers).post(create_supplier),
+        )
         .route("/api/v1/suppliers/:id", put(update_supplier))
         .route("/api/v1/suppliers/:id/pay", post(pay_supplier))
         .route(
@@ -399,7 +402,9 @@ async fn create_purchase_order(
         .trim()
         .to_uppercase();
     if !matches!(status.as_str(), "DRAFT" | "ORDERED") {
-        return Err(bad("Initial purchase order status must be DRAFT or ORDERED"));
+        return Err(bad(
+            "Initial purchase order status must be DRAFT or ORDERED",
+        ));
     }
 
     let mut tx = s.pool.begin().await?;
@@ -720,7 +725,9 @@ async fn create_expense(
     let (staff_id, staff_name, role, rid) = actor(&s, &h).await?;
     if req.category.trim().is_empty() || req.description.trim().is_empty() || req.amount_paise <= 0
     {
-        return Err(bad("Category, description, and positive amount are required"));
+        return Err(bad(
+            "Category, description, and positive amount are required",
+        ));
     }
     let expense_date = match req.expense_date {
         Some(d) => {
@@ -808,7 +815,10 @@ async fn compute_live_drawer(
 ) -> Result<Value, AppError> {
     let mut session = record(session_row)?;
     let session_id = session["id"].as_str().unwrap_or_default().to_string();
-    let opened_at = session["opened_at"].as_str().unwrap_or_default().to_string();
+    let opened_at = session["opened_at"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     let opening_float = session["opening_float_paise"].as_i64().unwrap_or(0);
 
     let (cash_in, cash_out): (i64, i64) = sqlx::query_as(
@@ -931,7 +941,10 @@ async fn open_cash_drawer(
         "CASH_DRAWER_OPENED",
         "CASH_DRAWER",
         &id,
-        &format!("Opened cash drawer with {} paise float", req.opening_float_paise),
+        &format!(
+            "Opened cash drawer with {} paise float",
+            req.opening_float_paise
+        ),
         Some(&staff_id),
         &role,
         Some(&staff_name),

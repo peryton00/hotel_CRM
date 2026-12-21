@@ -35,7 +35,10 @@ pub(super) fn routes() -> Router<StaffState> {
             get(payroll_entries).post(create_payroll_entry),
         )
 }
-async fn admin(s: &StaffState, h: &HeaderMap) -> Result<(String, String, String, String), AppError> {
+async fn admin(
+    s: &StaffState,
+    h: &HeaderMap,
+) -> Result<(String, String, String, String), AppError> {
     authorize(s, h, &["ADMIN"], None).await
 }
 const COLUMNS:&str="id,restaurant_id,name,role,email,login_id,phone,shift,assigned_section,monthly_salary_paise,payroll_cycle_start_day,is_active,permissions,created_at,updated_at";
@@ -405,7 +408,10 @@ async fn create_payroll_entry(
         "PAYROLL_ENTRY_CREATED",
         "STAFF",
         &staff_id,
-        &format!("Recorded {entry_type} of {} paise for {month}", req.amount_paise),
+        &format!(
+            "Recorded {entry_type} of {} paise for {month}",
+            req.amount_paise
+        ),
         Some(&actor_id),
         &actor_role,
         Some(&actor_label),

@@ -30,9 +30,8 @@ async fn call(app: &Router, method: &str, path: &str, body: Value, token: &str) 
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status().as_u16();
     let bytes = to_bytes(res.into_body(), 4 * 1024 * 1024).await.unwrap();
-    let parsed = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        json!({ "raw": String::from_utf8_lossy(&bytes).to_string() })
-    });
+    let parsed = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&bytes).to_string() }));
     (status, parsed)
 }
 
@@ -109,7 +108,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
     .await;
     assert_eq!(st, 200, "auth/setup failed: {auth}");
     let admin_token = auth["data"]["token"].as_str().unwrap().to_string();
-    let rid = auth["data"]["user"]["restaurant_id"].as_str().unwrap().to_string();
+    let rid = auth["data"]["user"]["restaurant_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     let (st, settings_res) = call(
         &app,
@@ -123,10 +125,34 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
 
     // 2. Create staff (Manager, Cashier, 2 Waiters) and login
     let staff_specs = [
-        ("Priya Manager", "MANAGER", "priya_mgr", "mgr-pass-1234", 4500000_i64),
-        ("Rohan Cashier", "CASHIER", "rohan_cash", "cash-pass-1234", 2500000_i64),
-        ("Amit Waiter", "WAITER", "amit_wait", "wait-pass-1234", 1800000_i64),
-        ("Neha Waiter", "WAITER", "neha_wait", "wait-pass-5678", 1800000_i64),
+        (
+            "Priya Manager",
+            "MANAGER",
+            "priya_mgr",
+            "mgr-pass-1234",
+            4500000_i64,
+        ),
+        (
+            "Rohan Cashier",
+            "CASHIER",
+            "rohan_cash",
+            "cash-pass-1234",
+            2500000_i64,
+        ),
+        (
+            "Amit Waiter",
+            "WAITER",
+            "amit_wait",
+            "wait-pass-1234",
+            1800000_i64,
+        ),
+        (
+            "Neha Waiter",
+            "WAITER",
+            "neha_wait",
+            "wait-pass-5678",
+            1800000_i64,
+        ),
     ];
     let mut staff_ids = Vec::new();
     let mut staff_tokens = HashMap::new();
@@ -158,7 +184,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
         )
         .await;
         assert_eq!(st, 200, "login {login_id} failed: {login_res}");
-        staff_tokens.insert(login_id.to_string(), login_res["data"]["token"].as_str().unwrap().to_string());
+        staff_tokens.insert(
+            login_id.to_string(),
+            login_res["data"]["token"].as_str().unwrap().to_string(),
+        );
     }
     let mgr_token = staff_tokens["priya_mgr"].clone();
     let cashier_token = staff_tokens["rohan_cash"].clone();
@@ -186,7 +215,12 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
     let payroll_entries = [
         (&staff_ids[2], "ADVANCE", 200000_i64, "CASH"),
         (&staff_ids[1], "BONUS", 150000_i64, "UPI"),
-        (&staff_ids[0], "SALARY_PAYMENT", 4500000_i64, "BANK_TRANSFER"),
+        (
+            &staff_ids[0],
+            "SALARY_PAYMENT",
+            4500000_i64,
+            "BANK_TRANSFER",
+        ),
     ];
     for (sid, entry_type, amount_paise, method) in payroll_entries {
         let (st, res) = call(
@@ -244,10 +278,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
     let cat_id = cat_res["data"]["id"].as_str().unwrap().to_string();
 
     let item_specs = [
-        ("Masala Chai", 10000_i64, true),       // Rs 100
-        ("Paneer Tikka", 25000_i64, true),      // Rs 250
-        ("Veg Biryani", 30000_i64, true),       // Rs 300
-        ("Royal Thali", 50000_i64, true),       // Rs 500
+        ("Masala Chai", 10000_i64, true),  // Rs 100
+        ("Paneer Tikka", 25000_i64, true), // Rs 250
+        ("Veg Biryani", 30000_i64, true),  // Rs 300
+        ("Royal Thali", 50000_i64, true),  // Rs 500
     ];
     let mut menu_item_ids = Vec::new();
     for (i, (name, price, is_veg)) in item_specs.iter().enumerate() {
@@ -272,9 +306,33 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
 
     // 6. Inventory Items, Supplier PO Receive, Recipes, and Wastage
     let inv_specs = [
-        ("Basmati Rice", "SIM-RICE", "Grains", "kg", 200.0_f64, 20.0_f64, 8000_i64),
-        ("Fresh Paneer", "SIM-PANEER", "Dairy", "kg", 150.0_f64, 15.0_f64, 35000_i64),
-        ("Assam Tea Leaves", "SIM-TEA", "Beverages", "kg", 100.0_f64, 10.0_f64, 40000_i64),
+        (
+            "Basmati Rice",
+            "SIM-RICE",
+            "Grains",
+            "kg",
+            200.0_f64,
+            20.0_f64,
+            8000_i64,
+        ),
+        (
+            "Fresh Paneer",
+            "SIM-PANEER",
+            "Dairy",
+            "kg",
+            150.0_f64,
+            15.0_f64,
+            35000_i64,
+        ),
+        (
+            "Assam Tea Leaves",
+            "SIM-TEA",
+            "Beverages",
+            "kg",
+            100.0_f64,
+            10.0_f64,
+            40000_i64,
+        ),
     ];
     let mut inv_ids = Vec::new();
     for (name, sku, cat, uom, init_stock, reorder, cost) in inv_specs {
@@ -343,7 +401,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
         (&menu_item_ids[0], vec![(&inv_ids[2], 0.02_f64, "kg")]),
         (&menu_item_ids[1], vec![(&inv_ids[1], 0.25_f64, "kg")]),
         (&menu_item_ids[2], vec![(&inv_ids[0], 0.30_f64, "kg")]),
-        (&menu_item_ids[3], vec![(&inv_ids[0], 0.20_f64, "kg"), (&inv_ids[1], 0.15_f64, "kg")]),
+        (
+            &menu_item_ids[3],
+            vec![(&inv_ids[0], 0.20_f64, "kg"), (&inv_ids[1], 0.15_f64, "kg")],
+        ),
     ];
     for (menu_id, ingredients) in recipe_specs {
         let ing_json: Vec<Value> = ingredients
@@ -524,7 +585,11 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
         let cust_idx = i % 100;
         let cust_id = &customer_ids[cust_idx];
         let phone = &customer_phones[cust_idx];
-        let waiter = if i % 2 == 0 { &waiter1_token } else { &waiter2_token };
+        let waiter = if i % 2 == 0 {
+            &waiter1_token
+        } else {
+            &waiter2_token
+        };
         let item_idx = i % 4;
         let qty = ((i % 3) + 1) as i32;
         let is_dine_in = i % 5 != 0;
@@ -580,7 +645,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
         record_order_into_ledger(&mut ledger, &prep["data"], false);
         ledger.record_collection(method, total_paise);
         *ledger.customer_visits.entry(cust_id.clone()).or_default() += 1;
-        *ledger.customer_spend_paise.entry(cust_id.clone()).or_default() += total_paise;
+        *ledger
+            .customer_spend_paise
+            .entry(cust_id.clone())
+            .or_default() += total_paise;
     }
 
     // -------------------------------------------------------------------------
@@ -616,9 +684,15 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
                 &waiter1_token,
             )
             .await;
-            assert_eq!(st, 200, "session {s_idx} round {r} create failed: {created}");
+            assert_eq!(
+                st, 200,
+                "session {s_idx} round {r} create failed: {created}"
+            );
             let oid = created["data"]["id"].as_str().unwrap().to_string();
-            session_id = created["data"]["seating_session_id"].as_str().unwrap().to_string();
+            session_id = created["data"]["seating_session_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
 
             let (st, prep) = call(
                 &app,
@@ -628,17 +702,15 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
                 &waiter1_token,
             )
             .await;
-            assert_eq!(st, 200, "session {s_idx} round {r} preparing failed: {prep}");
+            assert_eq!(
+                st, 200,
+                "session {s_idx} round {r} preparing failed: {prep}"
+            );
             add_recipe_consumption(item_idx, qty);
 
             round_ids.push(oid);
             round_totals.push(prep["data"]["total_amount_paise"].as_i64().unwrap());
-            round_item_ids.push(
-                prep["data"]["items"][0]["id"]
-                    .as_str()
-                    .unwrap()
-                    .to_string(),
-            );
+            round_item_ids.push(prep["data"]["items"][0]["id"].as_str().unwrap().to_string());
         }
 
         if s_idx < 10 {
@@ -687,7 +759,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
             }
             ledger.record_collection(method, settled_total);
             *ledger.customer_visits.entry(cust_id.clone()).or_default() += 1;
-            *ledger.customer_spend_paise.entry(cust_id.clone()).or_default() += settled_total;
+            *ledger
+                .customer_spend_paise
+                .entry(cust_id.clone())
+                .or_default() += settled_total;
         } else {
             // 5 sessions via /session-split: 2 equal, 2 custom, 1 item
             let session_total: i64 = round_totals.iter().sum();
@@ -710,7 +785,8 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
                 json!({"order_ids": round_ids, "ways": 2, "item_allocations": allocs})
             };
 
-            let (st, split_res) = call(&app, "POST", "session-split", split_payload, &cashier_token).await;
+            let (st, split_res) =
+                call(&app, "POST", "session-split", split_payload, &cashier_token).await;
             assert_eq!(st, 200, "session-split {s_idx} failed: {split_res}");
 
             for round_entry in split_res["data"].as_array().unwrap() {
@@ -737,12 +813,22 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
                 }
             }
             for oid in &round_ids {
-                let (st, ord) = call(&app, "GET", &format!("orders/{oid}"), Value::Null, &cashier_token).await;
+                let (st, ord) = call(
+                    &app,
+                    "GET",
+                    &format!("orders/{oid}"),
+                    Value::Null,
+                    &cashier_token,
+                )
+                .await;
                 assert_eq!(st, 200);
                 record_order_into_ledger(&mut ledger, &ord["data"], false);
             }
             *ledger.customer_visits.entry(cust_id.clone()).or_default() += 1;
-            *ledger.customer_spend_paise.entry(cust_id.clone()).or_default() += session_total;
+            *ledger
+                .customer_spend_paise
+                .entry(cust_id.clone())
+                .or_default() += session_total;
         }
     }
 
@@ -838,7 +924,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
         assert_eq!(paid_sum, total_paise);
         record_order_into_ledger(&mut ledger, &prep["data"], false);
         *ledger.customer_visits.entry(cust_id.clone()).or_default() += 1;
-        *ledger.customer_spend_paise.entry(cust_id.clone()).or_default() += total_paise;
+        *ledger
+            .customer_spend_paise
+            .entry(cust_id.clone())
+            .or_default() += total_paise;
     }
 
     // -------------------------------------------------------------------------
@@ -968,8 +1057,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
         if i >= 3 {
             *ledger.customer_visits.entry(cust_id.clone()).or_default() += 1;
         }
-        *ledger.customer_spend_paise.entry(cust_id.clone()).or_default() +=
-            total_paise - refund_amount;
+        *ledger
+            .customer_spend_paise
+            .entry(cust_id.clone())
+            .or_default() += total_paise - refund_amount;
     }
 
     assert_eq!(ledger.completed_orders + ledger.cancelled_orders, 200);
@@ -1065,14 +1156,21 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
     .await;
     assert_eq!(st, 200, "cash-drawer/close failed: {drawer_close}");
     assert_eq!(
-        drawer_close["data"]["expected_closing_paise"].as_i64().unwrap(),
+        drawer_close["data"]["expected_closing_paise"]
+            .as_i64()
+            .unwrap(),
         expected_drawer_closing
     );
     assert_eq!(
-        drawer_close["data"]["actual_closing_paise"].as_i64().unwrap(),
+        drawer_close["data"]["actual_closing_paise"]
+            .as_i64()
+            .unwrap(),
         expected_drawer_closing
     );
-    assert_eq!(drawer_close["data"]["discrepancy_paise"].as_i64().unwrap(), 0);
+    assert_eq!(
+        drawer_close["data"]["discrepancy_paise"].as_i64().unwrap(),
+        0
+    );
 
     // -------------------------------------------------------------------------
     // 18. Full Financial, Customer, and Inventory Reconciliation (0 discrepancy)
@@ -1089,7 +1187,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
     let closing = &closing_res["data"];
 
     assert_eq!(closing["sales"]["order_count"].as_i64().unwrap(), 195);
-    assert_eq!(closing["sales"]["cancelled_order_count"].as_i64().unwrap(), 5);
+    assert_eq!(
+        closing["sales"]["cancelled_order_count"].as_i64().unwrap(),
+        5
+    );
     assert_eq!(
         closing["sales"]["gross_sales_paise"].as_i64().unwrap(),
         ledger.gross_sales_paise
@@ -1107,19 +1208,27 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
         ledger.net_sales_paise
     );
     assert_eq!(
-        closing["collections"]["cash_collections_paise"].as_i64().unwrap(),
+        closing["collections"]["cash_collections_paise"]
+            .as_i64()
+            .unwrap(),
         ledger.cash_collections_paise
     );
     assert_eq!(
-        closing["collections"]["upi_collections_paise"].as_i64().unwrap(),
+        closing["collections"]["upi_collections_paise"]
+            .as_i64()
+            .unwrap(),
         ledger.upi_collections_paise
     );
     assert_eq!(
-        closing["collections"]["card_collections_paise"].as_i64().unwrap(),
+        closing["collections"]["card_collections_paise"]
+            .as_i64()
+            .unwrap(),
         ledger.card_collections_paise
     );
     assert_eq!(
-        closing["collections"]["total_collections_paise"].as_i64().unwrap(),
+        closing["collections"]["total_collections_paise"]
+            .as_i64()
+            .unwrap(),
         ledger.total_collections()
     );
     assert_eq!(
@@ -1156,7 +1265,10 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
             .checked_sub(ledger.cogs_paise)
             .map(|gp| (gp, 0.0))
             .unwrap();
-    assert_eq!(pnl["revenue_paise"].as_i64().unwrap(), ledger.net_sales_paise);
+    assert_eq!(
+        pnl["revenue_paise"].as_i64().unwrap(),
+        ledger.net_sales_paise
+    );
     assert_eq!(pnl["cogs_paise"].as_i64().unwrap(), ledger.cogs_paise);
     assert_eq!(
         pnl["wastage_cost_paise"].as_i64().unwrap(),
@@ -1184,13 +1296,12 @@ async fn simulated_restaurant_business_day_reconciles_to_exact_paise() {
 
     // Verify Customer spend & visits
     for cid in &customer_ids {
-        let (visits, spend): (i64, i64) = sqlx::query_as(
-            "SELECT visit_count, total_spend_paise FROM customers WHERE id = ?",
-        )
-        .bind(cid)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let (visits, spend): (i64, i64) =
+            sqlx::query_as("SELECT visit_count, total_spend_paise FROM customers WHERE id = ?")
+                .bind(cid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         let expected_visits = *ledger.customer_visits.get(cid).unwrap_or(&0);
         let expected_spend = *ledger.customer_spend_paise.get(cid).unwrap_or(&0);
         assert_eq!(visits, expected_visits, "visit mismatch for customer {cid}");

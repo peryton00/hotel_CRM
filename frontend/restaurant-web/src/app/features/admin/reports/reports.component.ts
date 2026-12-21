@@ -1133,7 +1133,8 @@ interface PnlReportDto {
             <div>
               <h2 class="heading-card">Staff Performance &amp; Sales Reconciliation</h2>
               <p class="text-muted text-xs">
-                Order volume, gross/net sales, discounts, and cancellations attributed by server/cashier for {{ dateRange().label }}.
+                Order volume, gross/net sales, discounts, and cancellations attributed by
+                server/cashier for {{ dateRange().label }}.
               </p>
             </div>
             <button class="btn btn-secondary btn-sm" (click)="refreshStaffPerformance()">
@@ -1159,12 +1160,20 @@ interface PnlReportDto {
               <tbody>
                 @for (st of staffReconciliation(); track st.staffId) {
                   <tr>
-                    <td><strong>{{ st.name }}</strong></td>
-                    <td><span class="tag-category">{{ st.role }}</span></td>
+                    <td>
+                      <strong>{{ st.name }}</strong>
+                    </td>
+                    <td>
+                      <span class="tag-category">{{ st.role }}</span>
+                    </td>
                     <td class="text-right">{{ st.ordersCount }}</td>
-                    <td class="text-right" [class.text-crimson]="st.cancelledCount > 0">{{ st.cancelledCount }}</td>
+                    <td class="text-right" [class.text-crimson]="st.cancelledCount > 0">
+                      {{ st.cancelledCount }}
+                    </td>
                     <td class="text-right text-crimson">-{{ st.discounts | currencyInr }}</td>
-                    <td class="text-right"><strong>{{ st.totalSales | currencyInr }}</strong></td>
+                    <td class="text-right">
+                      <strong>{{ st.totalSales | currencyInr }}</strong>
+                    </td>
                     <td class="text-right">{{ st.averageOrderValue | currencyInr }}</td>
                     <td class="text-right font-mono">{{ st.sharePct }}%</td>
                   </tr>
@@ -1188,11 +1197,15 @@ interface PnlReportDto {
             <div>
               <h2 class="heading-card">Daily Closing &amp; End-of-Day Reconciliation</h2>
               <p class="text-muted text-xs">
-                Authoritative daily till reconciliation: Gross Sales, Discounts, Taxes, Payments, Refunds (Payments − Refunds), COGS, Wastage &amp; Staff summary.
+                Authoritative daily till reconciliation: Gross Sales, Discounts, Taxes, Payments,
+                Refunds (Payments − Refunds), COGS, Wastage &amp; Staff summary.
               </p>
             </div>
             <div class="closing-controls">
-              <div class="date-input-wrap" style="flex-direction: row; align-items: center; gap: 8px;">
+              <div
+                class="date-input-wrap"
+                style="flex-direction: row; align-items: center; gap: 8px;"
+              >
                 <label for="closingDateInput" style="margin: 0;">Business Date:</label>
                 <input
                   id="closingDateInput"
@@ -1220,23 +1233,56 @@ interface PnlReportDto {
           <div class="closing-grid">
             <div class="closing-card">
               <h3 class="sub-heading">1. Sales &amp; Tax Reconciliation</h3>
-              <div class="closing-row"><span>Gross Sales (Subtotal)</span><strong>{{ closing.grossSales | currencyInr }}</strong></div>
-              <div class="closing-row"><span>Discounts &amp; Coupons</span><strong class="text-crimson">-{{ closing.totalDiscounts | currencyInr }}</strong></div>
-              <div class="closing-row"><span>Total GST (CGST + SGST)</span><strong>{{ closing.totalTax | currencyInr }}</strong></div>
-              <div class="closing-row"><span>Service Charge / Round-off</span><strong>{{ closing.serviceChargeAndRoundOff | currencyInr }}</strong></div>
-              <div class="closing-row closing-total"><span>Net Billed Sales ({{ closing.orderCount }} orders)</span><strong>{{ closing.netSales | currencyInr }}</strong></div>
+              <div class="closing-row">
+                <span>Gross Sales (Subtotal)</span
+                ><strong>{{ closing.grossSales | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>Discounts &amp; Coupons</span
+                ><strong class="text-crimson">-{{ closing.totalDiscounts | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>Total GST (CGST + SGST)</span
+                ><strong>{{ closing.totalTax | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>Service Charge / Round-off</span
+                ><strong>{{ closing.serviceChargeAndRoundOff | currencyInr }}</strong>
+              </div>
+              <div class="closing-row closing-total">
+                <span>Net Billed Sales ({{ closing.orderCount }} orders)</span
+                ><strong>{{ closing.netSales | currencyInr }}</strong>
+              </div>
             </div>
 
             <div class="closing-card">
               <h3 class="sub-heading">2. Collections &amp; Refunds</h3>
-              <div class="closing-row"><span>Cash Collected</span><strong>{{ closing.cashCollections | currencyInr }}</strong></div>
-              <div class="closing-row"><span>UPI / QR Collected</span><strong>{{ closing.upiCollections | currencyInr }}</strong></div>
-              <div class="closing-row"><span>Card / Other Collected</span><strong>{{ closing.otherCollections | currencyInr }}</strong></div>
-              <div class="closing-row"><span>Total Payments Collected</span><strong>{{ closing.totalCollections | currencyInr }}</strong></div>
-              <div class="closing-row"><span>Completed Refunds ({{ closing.completedRefundCount }})</span><strong class="text-crimson">-{{ closing.totalRefunds | currencyInr }}</strong></div>
+              <div class="closing-row">
+                <span>Cash Collected</span
+                ><strong>{{ closing.cashCollections | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>UPI / QR Collected</span
+                ><strong>{{ closing.upiCollections | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>Card / Other Collected</span
+                ><strong>{{ closing.otherCollections | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>Total Payments Collected</span
+                ><strong>{{ closing.totalCollections | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>Completed Refunds ({{ closing.completedRefundCount }})</span
+                ><strong class="text-crimson">-{{ closing.totalRefunds | currencyInr }}</strong>
+              </div>
               <div class="closing-row closing-total">
                 <span>Net Collections (Payments − Refunds)</span>
-                <strong [class.text-success]="closing.netCollections >= 0" [class.text-crimson]="closing.netCollections < 0">
+                <strong
+                  [class.text-success]="closing.netCollections >= 0"
+                  [class.text-crimson]="closing.netCollections < 0"
+                >
                   {{ closing.netCollections | currencyInr }}
                 </strong>
               </div>
@@ -1244,11 +1290,24 @@ interface PnlReportDto {
 
             <div class="closing-card">
               <h3 class="sub-heading">3. Receivables, COGS &amp; Wastage</h3>
-              <div class="closing-row"><span>Outstanding Receivables</span><strong>{{ closing.outstandingReceivables | currencyInr }}</strong></div>
-              <div class="closing-row"><span>Food Cost (COGS)</span><strong>{{ closing.cogs | currencyInr }}</strong></div>
-              <div class="closing-row"><span>Gross Profit</span><strong class="text-success">{{ closing.grossProfit | currencyInr }}</strong></div>
-              <div class="closing-row"><span>Gross Margin</span><strong>{{ closing.grossMarginPct }}%</strong></div>
-              <div class="closing-row closing-total"><span>Recorded Wastage Loss</span><strong class="text-crimson">{{ closing.wastageCost | currencyInr }}</strong></div>
+              <div class="closing-row">
+                <span>Outstanding Receivables</span
+                ><strong>{{ closing.outstandingReceivables | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>Food Cost (COGS)</span><strong>{{ closing.cogs | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>Gross Profit</span
+                ><strong class="text-success">{{ closing.grossProfit | currencyInr }}</strong>
+              </div>
+              <div class="closing-row">
+                <span>Gross Margin</span><strong>{{ closing.grossMarginPct }}%</strong>
+              </div>
+              <div class="closing-row closing-total">
+                <span>Recorded Wastage Loss</span
+                ><strong class="text-crimson">{{ closing.wastageCost | currencyInr }}</strong>
+              </div>
             </div>
           </div>
 
@@ -1268,11 +1327,17 @@ interface PnlReportDto {
               <tbody>
                 @for (st of closing.staffPerformance; track st.staffId) {
                   <tr>
-                    <td><strong>{{ st.name }}</strong></td>
-                    <td><span class="tag-category">{{ st.role }}</span></td>
+                    <td>
+                      <strong>{{ st.name }}</strong>
+                    </td>
+                    <td>
+                      <span class="tag-category">{{ st.role }}</span>
+                    </td>
                     <td class="text-right">{{ st.ordersCount }}</td>
                     <td class="text-right">{{ st.cancelledCount }}</td>
-                    <td class="text-right"><strong>{{ st.totalSales | currencyInr }}</strong></td>
+                    <td class="text-right">
+                      <strong>{{ st.totalSales | currencyInr }}</strong>
+                    </td>
                     <td class="text-right">{{ st.averageOrderValue | currencyInr }}</td>
                   </tr>
                 } @empty {
@@ -1303,7 +1368,10 @@ interface PnlReportDto {
 
           <div class="table-card" style="padding: 16px; margin-bottom: 16px;">
             <h4 style="margin: 0 0 12px 0;">Record New Expense</h4>
-            <div class="form-row" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;">
+            <div
+              class="form-row"
+              style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;"
+            >
               <select class="form-select" [(ngModel)]="expenseForm.category">
                 <option value="RENT">Rent</option>
                 <option value="UTILITIES">Utilities</option>
@@ -1340,11 +1408,7 @@ interface PnlReportDto {
                 placeholder="Vendor (optional)"
                 [(ngModel)]="expenseForm.vendor_name"
               />
-              <button
-                class="btn btn-primary"
-                [disabled]="isOpsBusy()"
-                (click)="createExpense()"
-              >
+              <button class="btn btn-primary" [disabled]="isOpsBusy()" (click)="createExpense()">
                 <i class="ph ph-plus"></i> Add Expense
               </button>
             </div>
@@ -1367,7 +1431,9 @@ interface PnlReportDto {
                 @for (exp of expenses(); track exp.id) {
                   <tr>
                     <td>{{ exp.expense_date }}</td>
-                    <td><strong>{{ exp.category }}</strong></td>
+                    <td>
+                      <strong>{{ exp.category }}</strong>
+                    </td>
                     <td>{{ exp.description }}</td>
                     <td class="text-muted text-xs">
                       {{ exp.vendor_name || '—' }}
@@ -1376,7 +1442,9 @@ interface PnlReportDto {
                       }
                     </td>
                     <td>{{ exp.payment_method }}</td>
-                    <td class="text-right"><strong>{{ exp.amount_paise / 100 | currencyInr }}</strong></td>
+                    <td class="text-right">
+                      <strong>{{ exp.amount_paise / 100 | currencyInr }}</strong>
+                    </td>
                     <td class="text-right">
                       <button
                         class="btn btn-secondary btn-xs"
@@ -1418,7 +1486,8 @@ interface PnlReportDto {
             <div class="table-card" style="padding: 20px; margin-bottom: 16px;">
               <h4 style="margin: 0 0 8px 0;">No Open Cash Shift</h4>
               <p class="text-muted text-xs" style="margin: 0 0 12px 0;">
-                Open a cash drawer shift with the starting float to track cash sales, petty cash, and closing discrepancy.
+                Open a cash drawer shift with the starting float to track cash sales, petty cash,
+                and closing discrepancy.
               </p>
               <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
                 <input
@@ -1447,7 +1516,9 @@ interface PnlReportDto {
             <div class="kpi-grid" style="margin-bottom: 16px;">
               <div class="kpi-card">
                 <span class="kpi-title">Opening Float</span>
-                <strong class="kpi-value">{{ drawer.opening_float_paise / 100 | currencyInr }}</strong>
+                <strong class="kpi-value">{{
+                  drawer.opening_float_paise / 100 | currencyInr
+                }}</strong>
               </div>
               <div class="kpi-card">
                 <span class="kpi-title">Cash Sales</span>
@@ -1456,16 +1527,22 @@ interface PnlReportDto {
               <div class="kpi-card">
                 <span class="kpi-title">Cash In / Out</span>
                 <strong class="kpi-value">
-                  +{{ drawer.cash_in_paise / 100 | currencyInr }} / -{{ drawer.cash_out_paise / 100 | currencyInr }}
+                  +{{ drawer.cash_in_paise / 100 | currencyInr }} / -{{
+                    drawer.cash_out_paise / 100 | currencyInr
+                  }}
                 </strong>
               </div>
               <div class="kpi-card">
                 <span class="kpi-title">Expected Closing</span>
-                <strong class="kpi-value">{{ drawer.expected_closing_paise / 100 | currencyInr }}</strong>
+                <strong class="kpi-value">{{
+                  drawer.expected_closing_paise / 100 | currencyInr
+                }}</strong>
               </div>
             </div>
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px;">
+            <div
+              style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px;"
+            >
               <div class="table-card" style="padding: 16px;">
                 <h4 style="margin: 0 0 10px 0;">Record Cash Movement</h4>
                 <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -1489,7 +1566,11 @@ interface PnlReportDto {
                     placeholder="Reason *"
                     [(ngModel)]="movementForm.reason"
                   />
-                  <button class="btn btn-secondary" [disabled]="isOpsBusy()" (click)="recordCashMovement()">
+                  <button
+                    class="btn btn-secondary"
+                    [disabled]="isOpsBusy()"
+                    (click)="recordCashMovement()"
+                  >
                     Record Movement
                   </button>
                 </div>
@@ -1509,9 +1590,7 @@ interface PnlReportDto {
                   <div class="text-xs text-muted">
                     Discrepancy preview:
                     <strong
-                      [style.color]="
-                        closeDrawerDiscrepancyRupees() === 0 ? '#16a34a' : '#dc2626'
-                      "
+                      [style.color]="closeDrawerDiscrepancyRupees() === 0 ? '#16a34a' : '#dc2626'"
                     >
                       {{ closeDrawerDiscrepancyRupees() | currencyInr }}
                     </strong>
@@ -1522,7 +1601,11 @@ interface PnlReportDto {
                     placeholder="Closing notes (optional)"
                     [(ngModel)]="closeDrawerForm.notes"
                   />
-                  <button class="btn btn-primary" [disabled]="isOpsBusy()" (click)="closeCashShift()">
+                  <button
+                    class="btn btn-primary"
+                    [disabled]="isOpsBusy()"
+                    (click)="closeCashShift()"
+                  >
                     <i class="ph ph-lock"></i> Close Shift
                   </button>
                 </div>
@@ -1544,7 +1627,9 @@ interface PnlReportDto {
                     @for (m of drawer.movements; track m.id) {
                       <tr>
                         <td class="text-xs text-muted">{{ m.created_at | date: 'short' }}</td>
-                        <td><strong>{{ m.movement_type }}</strong></td>
+                        <td>
+                          <strong>{{ m.movement_type }}</strong>
+                        </td>
                         <td>{{ m.reason }}</td>
                         <td class="text-right">{{ m.amount_paise / 100 | currencyInr }}</td>
                       </tr>
@@ -1573,11 +1658,17 @@ interface PnlReportDto {
                   <tr>
                     <td class="text-xs">{{ s.opened_at | date: 'short' }}</td>
                     <td class="text-xs">{{ s.closed_at ? (s.closed_at | date: 'short') : '—' }}</td>
-                    <td><strong>{{ s.status }}</strong></td>
+                    <td>
+                      <strong>{{ s.status }}</strong>
+                    </td>
                     <td class="text-right">{{ s.opening_float_paise / 100 | currencyInr }}</td>
                     <td class="text-right">{{ s.expected_closing_paise / 100 | currencyInr }}</td>
                     <td class="text-right">
-                      {{ s.actual_closing_paise != null ? (s.actual_closing_paise / 100 | currencyInr) : '—' }}
+                      {{
+                        s.actual_closing_paise != null
+                          ? (s.actual_closing_paise / 100 | currencyInr)
+                          : '—'
+                      }}
                     </td>
                     <td class="text-right">
                       @if (s.discrepancy_paise != null) {
@@ -1627,25 +1718,32 @@ interface PnlReportDto {
                   {{ (pnl.cogs_paise + pnl.wastage_cost_paise) / 100 | currencyInr }}
                 </strong>
                 <span class="text-xs text-muted">
-                  COGS: {{ pnl.cogs_paise / 100 | currencyInr }} · Waste: {{ pnl.wastage_cost_paise / 100 | currencyInr }}
+                  COGS: {{ pnl.cogs_paise / 100 | currencyInr }} · Waste:
+                  {{ pnl.wastage_cost_paise / 100 | currencyInr }}
                 </span>
               </div>
               <div class="kpi-card">
-                <span class="kpi-title">Gross Profit ({{ pnl.gross_margin_percent | number: '1.1-1' }}%)</span>
+                <span class="kpi-title"
+                  >Gross Profit ({{ pnl.gross_margin_percent | number: '1.1-1' }}%)</span
+                >
                 <strong class="kpi-value" style="color: #16a34a;">
                   {{ pnl.gross_profit_paise / 100 | currencyInr }}
                 </strong>
               </div>
               <div class="kpi-card">
                 <span class="kpi-title">Operating Expenses</span>
-                <strong class="kpi-value">{{ pnl.operating_expenses_paise / 100 | currencyInr }}</strong>
+                <strong class="kpi-value">{{
+                  pnl.operating_expenses_paise / 100 | currencyInr
+                }}</strong>
               </div>
               <div class="kpi-card">
                 <span class="kpi-title">Payroll Paid</span>
                 <strong class="kpi-value">{{ pnl.payroll_paid_paise / 100 | currencyInr }}</strong>
               </div>
               <div class="kpi-card">
-                <span class="kpi-title">Net Profit ({{ pnl.net_margin_percent | number: '1.1-1' }}%)</span>
+                <span class="kpi-title"
+                  >Net Profit ({{ pnl.net_margin_percent | number: '1.1-1' }}%)</span
+                >
                 <strong
                   class="kpi-value"
                   [style.color]="pnl.net_profit_paise >= 0 ? '#16a34a' : '#dc2626'"
@@ -1666,7 +1764,9 @@ interface PnlReportDto {
                 <tbody>
                   @for (cat of pnl.expenses_by_category; track cat.category) {
                     <tr>
-                      <td><strong>{{ cat.category }}</strong></td>
+                      <td>
+                        <strong>{{ cat.category }}</strong>
+                      </td>
                       <td class="text-right">{{ cat.amount_paise / 100 | currencyInr }}</td>
                     </tr>
                   } @empty {
@@ -3698,7 +3798,9 @@ export class ReportsComponent {
     ];
 
     for (const mode of this.paymentBreakdown()) {
-      lines.push(`Payment Mode,"${mode.name}",${mode.amount},${mode.count} settled (${mode.percentage}%)`);
+      lines.push(
+        `Payment Mode,"${mode.name}",${mode.amount},${mode.count} settled (${mode.percentage}%)`,
+      );
     }
     for (const cat of this.categoryBreakdown()) {
       lines.push(`Category,"${cat.name}",${cat.amount},${cat.quantity} sold (${cat.percentage}%)`);

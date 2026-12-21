@@ -517,7 +517,8 @@ export class CustomerDetailComponent implements OnInit {
     const target = Math.max(1, this.dataService.milestoneRewardConfig().targetVisits || 7);
     const visits = Math.max(0, this.customer()?.visitCount || 0);
     const cycleVisits = visits === 0 ? 0 : visits % target === 0 ? target : visits % target;
-    const visitsAway = visits === 0 ? target : visits % target === 0 ? 0 : target - (visits % target);
+    const visitsAway =
+      visits === 0 ? target : visits % target === 0 ? 0 : target - (visits % target);
     return { cycleVisits, target, visitsAway };
   });
 

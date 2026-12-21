@@ -1153,7 +1153,10 @@ interface WhatsAppOutboxSummary {
                       <input
                         type="checkbox"
                         [checked]="autoPrintKot()"
-                        (change)="autoPrintKot.set($any($event.target).checked); savePrinterConfigToBackend()"
+                        (change)="
+                          autoPrintKot.set($any($event.target).checked);
+                          savePrinterConfigToBackend()
+                        "
                       />
                       <span class="switch-slider"></span>
                     </div>
@@ -1178,7 +1181,10 @@ interface WhatsAppOutboxSummary {
                       <input
                         type="checkbox"
                         [checked]="autoPrintInvoice()"
-                        (change)="autoPrintInvoice.set($any($event.target).checked); savePrinterConfigToBackend()"
+                        (change)="
+                          autoPrintInvoice.set($any($event.target).checked);
+                          savePrinterConfigToBackend()
+                        "
                       />
                       <span class="switch-slider"></span>
                     </div>
@@ -1280,7 +1286,8 @@ interface WhatsAppOutboxSummary {
                     <div class="panel-title-text">
                       <h2 class="heading-card">Print Job Queue &amp; Recovery</h2>
                       <p class="panel-subtitle">
-                        Failed or pending thermal print jobs queued locally for automatic or manual retry.
+                        Failed or pending thermal print jobs queued locally for automatic or manual
+                        retry.
                       </p>
                     </div>
                   </div>
@@ -1298,7 +1305,10 @@ interface WhatsAppOutboxSummary {
                       type="button"
                       class="btn btn-primary btn-sm"
                       (click)="retryPrintQueue()"
-                      [disabled]="isRetryingPrintQueue() || (printQueueSummary().failed === 0 && printQueueSummary().pending === 0)"
+                      [disabled]="
+                        isRetryingPrintQueue() ||
+                        (printQueueSummary().failed === 0 && printQueueSummary().pending === 0)
+                      "
                     >
                       <i class="ph ph-play"></i>
                       <span>{{ isRetryingPrintQueue() ? 'Retrying...' : 'Retry All Failed' }}</span>
@@ -1307,8 +1317,12 @@ interface WhatsAppOutboxSummary {
                 </div>
 
                 <div class="hw-summary-pills">
-                  <span class="hw-pill hw-pill-pending">Pending: {{ printQueueSummary().pending }}</span>
-                  <span class="hw-pill hw-pill-failed">Failed: {{ printQueueSummary().failed }}</span>
+                  <span class="hw-pill hw-pill-pending"
+                    >Pending: {{ printQueueSummary().pending }}</span
+                  >
+                  <span class="hw-pill hw-pill-failed"
+                    >Failed: {{ printQueueSummary().failed }}</span
+                  >
                   <span class="hw-pill hw-pill-ok">Printed: {{ printQueueSummary().printed }}</span>
                 </div>
 
@@ -1336,18 +1350,25 @@ interface WhatsAppOutboxSummary {
                             <td>
                               <strong>{{ job.job_type }}</strong>
                               @if (job.reference_id) {
-                                <div class="text-xs text-muted font-mono">{{ job.reference_id }}</div>
+                                <div class="text-xs text-muted font-mono">
+                                  {{ job.reference_id }}
+                                </div>
                               }
                             </td>
                             <td class="text-xs">
                               {{ job.target }}
                               @if (job.printer_name || job.network_address) {
-                                <span class="text-muted">({{ job.printer_name || job.network_address }})</span>
+                                <span class="text-muted"
+                                  >({{ job.printer_name || job.network_address }})</span
+                                >
                               }
                             </td>
                             <td class="text-xs">{{ job.paper_width_mm }}mm</td>
                             <td>
-                              <span class="hw-status-badge" [class]="'status-' + job.status.toLowerCase()">
+                              <span
+                                class="hw-status-badge"
+                                [class]="'status-' + job.status.toLowerCase()"
+                              >
                                 {{ job.status }}
                               </span>
                             </td>
@@ -1673,7 +1694,8 @@ interface WhatsAppOutboxSummary {
                     <div class="panel-title-text">
                       <h2 class="heading-card">WhatsApp Outbox &amp; Delivery History</h2>
                       <p class="panel-subtitle">
-                        Persistent message queue with automatic exponential backoff and manual retry.
+                        Persistent message queue with automatic exponential backoff and manual
+                        retry.
                       </p>
                     </div>
                   </div>
@@ -1701,10 +1723,16 @@ interface WhatsAppOutboxSummary {
 
                 <div class="hw-filter-row">
                   <div class="hw-summary-pills">
-                    <span class="hw-pill hw-pill-pending">Pending: {{ whatsappOutboxSummary().pending }}</span>
+                    <span class="hw-pill hw-pill-pending"
+                      >Pending: {{ whatsappOutboxSummary().pending }}</span
+                    >
                     <span class="hw-pill hw-pill-ok">Sent: {{ whatsappOutboxSummary().sent }}</span>
-                    <span class="hw-pill hw-pill-failed">Failed: {{ whatsappOutboxSummary().failed }}</span>
-                    <span class="hw-pill hw-pill-muted">Skipped: {{ whatsappOutboxSummary().skipped }}</span>
+                    <span class="hw-pill hw-pill-failed"
+                      >Failed: {{ whatsappOutboxSummary().failed }}</span
+                    >
+                    <span class="hw-pill hw-pill-muted"
+                      >Skipped: {{ whatsappOutboxSummary().skipped }}</span
+                    >
                   </div>
                   <select
                     class="form-select"
@@ -1742,9 +1770,14 @@ interface WhatsAppOutboxSummary {
                         @for (msg of whatsappOutboxItems(); track msg.id) {
                           <tr>
                             <td class="font-mono text-xs">+{{ msg.phone_digits }}</td>
-                            <td class="text-xs"><strong>{{ msg.message_type }}</strong></td>
+                            <td class="text-xs">
+                              <strong>{{ msg.message_type }}</strong>
+                            </td>
                             <td>
-                              <span class="hw-status-badge" [class]="'status-' + msg.status.toLowerCase()">
+                              <span
+                                class="hw-status-badge"
+                                [class]="'status-' + msg.status.toLowerCase()"
+                              >
                                 {{ msg.status }}
                               </span>
                             </td>
@@ -1762,7 +1795,9 @@ interface WhatsAppOutboxSummary {
                                   Retry
                                 </button>
                               } @else {
-                                <span class="text-xs text-muted">{{ msg.sent_at ? 'Delivered' : '—' }}</span>
+                                <span class="text-xs text-muted">{{
+                                  msg.sent_at ? 'Delivered' : '—'
+                                }}</span>
                               }
                             </td>
                           </tr>
@@ -2736,7 +2771,9 @@ interface WhatsAppOutboxSummary {
                 </div>
               </div>
 
-              @if (backupConfig()?.last_backup_status === 'error' && backupConfig()?.last_backup_error) {
+              @if (
+                backupConfig()?.last_backup_status === 'error' && backupConfig()?.last_backup_error
+              ) {
                 <div class="backup-alert-banner backup-alert-error">
                   <i class="ph ph-warning-circle"></i>
                   <div>
@@ -2756,7 +2793,8 @@ interface WhatsAppOutboxSummary {
                       desktop application to apply it.
                       @if (staged.safety_backup) {
                         Pre-restore safety snapshot saved as
-                        <code>{{ staged.safety_backup }}</code>.
+                        <code>{{ staged.safety_backup }}</code
+                        >.
                       }
                     </span>
                   </div>
@@ -2811,8 +2849,8 @@ interface WhatsAppOutboxSummary {
                           </span>
                         </div>
                         <p class="channel-desc">
-                          Automatically runs a WAL-safe SQLite backup once per day and before
-                          schema migrations.
+                          Automatically runs a WAL-safe SQLite backup once per day and before schema
+                          migrations.
                         </p>
                       </div>
                     </div>
@@ -2820,9 +2858,7 @@ interface WhatsAppOutboxSummary {
                       <input
                         type="checkbox"
                         [checked]="backupForm.auto_backup_enabled"
-                        (change)="
-                          backupForm.auto_backup_enabled = $any($event.target).checked
-                        "
+                        (change)="backupForm.auto_backup_enabled = $any($event.target).checked"
                       />
                       <span class="switch-slider"></span>
                     </div>
@@ -2835,7 +2871,8 @@ interface WhatsAppOutboxSummary {
                       class="form-input"
                       [(ngModel)]="backupForm.destination_dir"
                       [placeholder]="
-                        backupConfig()?.resolved_destination_dir || 'Default app data backups folder'
+                        backupConfig()?.resolved_destination_dir ||
+                        'Default app data backups folder'
                       "
                     />
                     <span class="field-hint">
@@ -2908,7 +2945,9 @@ interface WhatsAppOutboxSummary {
                     } @else {
                       <div class="upload-file-info">
                         <strong>Select a <code>.sqlite3</code> backup file</strong>
-                        <span>Click to browse local snapshot files for verification or restore</span>
+                        <span
+                          >Click to browse local snapshot files for verification or restore</span
+                        >
                       </div>
                     }
                   </label>
@@ -5376,7 +5415,9 @@ interface WhatsAppOutboxSummary {
         border-radius: var(--radius-md);
         background: var(--color-surface);
         cursor: pointer;
-        transition: border-color 0.15s ease, background 0.15s ease;
+        transition:
+          border-color 0.15s ease,
+          background 0.15s ease;
 
         &:hover {
           border-color: var(--color-primary);
@@ -8649,9 +8690,7 @@ export class SettingsComponent implements OnInit {
           },
           error: (err) => {
             this.isTestingPrint.set(false);
-            this.toastService.error(
-              `Could not reach thermal printer: ${err?.message || 'Error'}`,
-            );
+            this.toastService.error(`Could not reach thermal printer: ${err?.message || 'Error'}`);
           },
         });
       });
@@ -8674,9 +8713,7 @@ export class SettingsComponent implements OnInit {
         this.isLoadingPrintQueue.set(false);
         if (res?.data) {
           this.printQueueItems.set(res.data.items || []);
-          this.printQueueSummary.set(
-            res.data.summary || { pending: 0, failed: 0, printed: 0 },
-          );
+          this.printQueueSummary.set(res.data.summary || { pending: 0, failed: 0, printed: 0 });
         }
       });
   }
@@ -8687,11 +8724,9 @@ export class SettingsComponent implements OnInit {
       .post<{
         success: boolean;
         data: { attempted: number; printed: number; failed: number };
-      }>(
-        `${environment.apiBaseUrl}/printers/queue/retry`,
-        id ? { id } : {},
-        { headers: this.getBackupHeaders('application/json') },
-      )
+      }>(`${environment.apiBaseUrl}/printers/queue/retry`, id ? { id } : {}, {
+        headers: this.getBackupHeaders('application/json'),
+      })
       .subscribe({
         next: (res) => {
           this.isRetryingPrintQueue.set(false);
@@ -8759,9 +8794,7 @@ export class SettingsComponent implements OnInit {
         },
         error: (err) => {
           this.isRetryingOutbox.set(false);
-          this.toastService.error(
-            this.extractBackupError(err, 'Failed to retry WhatsApp outbox'),
-          );
+          this.toastService.error(this.extractBackupError(err, 'Failed to retry WhatsApp outbox'));
         },
       });
   }
@@ -9193,12 +9226,7 @@ export class SettingsComponent implements OnInit {
   }
 
   private extractBackupError(err: any, fallback: string): string {
-    return (
-      err?.error?.error?.message ||
-      err?.error?.message ||
-      err?.message ||
-      fallback
-    );
+    return err?.error?.error?.message || err?.error?.message || err?.message || fallback;
   }
 
   loadBackupOverview(): void {

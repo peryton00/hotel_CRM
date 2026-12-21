@@ -513,14 +513,18 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
 
         <!-- 5-State Connectivity & Sync Notification Banner -->
         @if (syncState() === 'BACKEND_UNAVAILABLE') {
-          <div class="offline-global-banner state-backend-unavailable" [class.order-active]="isOrderRoute()">
+          <div
+            class="offline-global-banner state-backend-unavailable"
+            [class.order-active]="isOrderRoute()"
+          >
             <div class="banner-inner">
               <div class="banner-left">
                 <span class="offline-tag"
                   ><i class="ph ph-wifi-slash"></i> Backend Unavailable</span
                 >
                 <span class="banner-text">
-                  <strong>Local POS Backend Unreachable:</strong> Waiting for local server connection.
+                  <strong>Local POS Backend Unreachable:</strong> Waiting for local server
+                  connection.
                   @if (lastSuccessLabel()) {
                     Last cloud sync: {{ lastSuccessLabel() }}.
                   }
@@ -550,9 +554,7 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
           <div class="offline-global-banner" [class.order-active]="isOrderRoute()">
             <div class="banner-inner">
               <div class="banner-left">
-                <span class="offline-tag"
-                  ><i class="ph ph-hard-drives"></i> Local Only</span
-                >
+                <span class="offline-tag"><i class="ph ph-hard-drives"></i> Local Only</span>
                 @if (isOrderRoute()) {
                   <span class="banner-text">
                     <strong>Local POS Operational:</strong> Orders and payments are saved locally
@@ -560,8 +562,8 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
                   </span>
                 } @else {
                   <span class="banner-text">
-                    <strong>Cloud Disconnected:</strong> Local POS is working normally.
-                    Last sync: {{ lastSuccessLabel() || 'Never' }}.
+                    <strong>Cloud Disconnected:</strong> Local POS is working normally. Last sync:
+                    {{ lastSuccessLabel() || 'Never' }}.
                   </span>
                 }
               </div>
@@ -600,13 +602,11 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
           <div class="offline-global-banner state-sync-delayed">
             <div class="banner-inner">
               <div class="banner-left">
-                <span class="offline-tag"
-                  ><i class="ph ph-warning-circle"></i> Sync Delayed</span
-                >
+                <span class="offline-tag"><i class="ph ph-warning-circle"></i> Sync Delayed</span>
                 <span class="banner-text">
                   <strong>Cloud Sync Attention Needed:</strong>
-                  {{ failedSyncCount() }} failed, {{ pendingSyncCount() }} pending.
-                  Last success: {{ lastSuccessLabel() || 'Never' }}.
+                  {{ failedSyncCount() }} failed, {{ pendingSyncCount() }} pending. Last success:
+                  {{ lastSuccessLabel() || 'Never' }}.
                 </span>
               </div>
               <div class="banner-actions">
@@ -628,7 +628,10 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
             <div class="banner-inner">
               <i class="ph ph-arrows-clockwise banner-spin"></i>
               <span>
-                Synchronizing {{ pendingSyncCount() }} pending record{{ pendingSyncCount() === 1 ? '' : 's' }} with cloud...
+                Synchronizing {{ pendingSyncCount() }} pending record{{
+                  pendingSyncCount() === 1 ? '' : 's'
+                }}
+                with cloud...
                 @if (lastSuccessLabel()) {
                   (Last success: {{ lastSuccessLabel() }})
                 }

@@ -260,7 +260,8 @@ fn check_operating_hours_window(
         "UTC" | "Etc/UTC" => 0,
         _ => 5 * 3600 + 30 * 60,
     };
-    let offset = FixedOffset::east_opt(offset_secs).unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
+    let offset =
+        FixedOffset::east_opt(offset_secs).unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
     let local = time.with_timezone(&offset);
     let mins = local.hour() * 60 + local.minute();
     let open_mins = open_hour * 60 + open_min;
@@ -500,11 +501,8 @@ pub async fn get_customer_orders(
         .bind(keys).bind(q.rid).bind(q.table_id).fetch_all(&pool).await?;
     for id in ids {
         if let Some(mut order) = OrderRepository::get_order(&pool, q.rid, id).await? {
-            order.order.customer_phone_e164 = order
-                .order
-                .customer_phone_e164
-                .as_deref()
-                .map(mask_phone);
+            order.order.customer_phone_e164 =
+                order.order.customer_phone_e164.as_deref().map(mask_phone);
             orders.push(order);
         }
     }
@@ -1370,7 +1368,8 @@ mod tests {
     async fn public_customer_endpoints_reject_unauthenticated_and_mismatched_phone() {
         let state = test_state();
         let rid = Uuid::new_v4();
-        let other_token = sign_diner_token(&state.config.supabase_jwt_secret, Some("+919999900000"));
+        let other_token =
+            sign_diner_token(&state.config.supabase_jwt_secret, Some("+919999900000"));
 
         for path in [
             format!("/public/customer-lookup?rid={rid}&phone=9876543210"),
@@ -1517,6 +1516,8 @@ mod tests {
         let closed_time = chrono::DateTime::parse_from_rfc3339("2026-12-22T20:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        assert!(check_operating_hours_window(closed_time, Some("Asia/Kolkata"), 8, 0, 23, 0).is_err());
+        assert!(
+            check_operating_hours_window(closed_time, Some("Asia/Kolkata"), 8, 0, 23, 0).is_err()
+        );
     }
 }

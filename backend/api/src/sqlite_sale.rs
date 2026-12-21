@@ -348,8 +348,13 @@ async fn settle_payment(
     req: SettleOrderRequest,
     split: Option<String>,
 ) -> Response {
-    let (_, _, _, rid) =
-        authorize(&s, &h, &["ADMIN", "MANAGER", "CASHIER"], Some("pos:bills:settle")).await?;
+    let (_, _, _, rid) = authorize(
+        &s,
+        &h,
+        &["ADMIN", "MANAGER", "CASHIER"],
+        Some("pos:bills:settle"),
+    )
+    .await?;
     if req.discount_paise.unwrap_or(0) > 0 {
         authorize(&s, &h, &["ADMIN", "MANAGER"], Some("pos:discounts:apply")).await?;
     }
@@ -384,13 +389,15 @@ async fn settle_session(
     h: HeaderMap,
     Json(mut req): Json<SessionPayment>,
 ) -> Response {
-    let (_, _, _, rid) =
-        authorize(&s, &h, &["ADMIN", "MANAGER", "CASHIER"], Some("pos:bills:settle")).await?;
+    let (_, _, _, rid) = authorize(
+        &s,
+        &h,
+        &["ADMIN", "MANAGER", "CASHIER"],
+        Some("pos:bills:settle"),
+    )
+    .await?;
     if req.discount_paise.unwrap_or(0) > 0
-        || req
-            .rounds
-            .iter()
-            .any(|r| r.discount_paise.unwrap_or(0) > 0)
+        || req.rounds.iter().any(|r| r.discount_paise.unwrap_or(0) > 0)
     {
         authorize(&s, &h, &["ADMIN", "MANAGER"], Some("pos:discounts:apply")).await?;
     }
@@ -684,8 +691,13 @@ async fn record_payment(
     Ok(payment)
 }
 async fn receipt(State(s): State<StaffState>, h: HeaderMap, Path(id): Path<String>) -> Response {
-    let (actor_id, actor_label, actor_role, rid) =
-        authorize(&s, &h, &["ADMIN", "MANAGER", "CASHIER"], Some("pos:bills:settle")).await?;
+    let (actor_id, actor_label, actor_role, rid) = authorize(
+        &s,
+        &h,
+        &["ADMIN", "MANAGER", "CASHIER"],
+        Some("pos:bills:settle"),
+    )
+    .await?;
     let data:String=sqlx::query_scalar("SELECT receipt_json FROM invoices WHERE restaurant_id=? AND order_id=? AND receipt_json IS NOT NULL").bind(&rid).bind(&id).fetch_optional(&s.pool).await?.ok_or_else(missing)?;
     log_activity(
         &s.pool,
@@ -1101,12 +1113,11 @@ async fn printers_test(
         .or_else(|| cfg["paper_width_mm"].as_i64())
         .unwrap_or(80);
 
-    let restaurant_name: String =
-        sqlx::query_scalar("SELECT name FROM restaurants WHERE id = ?")
-            .bind(&rid)
-            .fetch_optional(&s.pool)
-            .await?
-            .unwrap_or_else(|| "Restaurant POS".to_string());
+    let restaurant_name: String = sqlx::query_scalar("SELECT name FROM restaurants WHERE id = ?")
+        .bind(&rid)
+        .fetch_optional(&s.pool)
+        .await?
+        .unwrap_or_else(|| "Restaurant POS".to_string());
     let label = if target == "NETWORK" {
         network_address
             .as_deref()
@@ -1241,8 +1252,7 @@ async fn printers_queue_retry(
     h: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    let (_, _, _, rid) =
-        authorize(&s, &h, &["ADMIN", "MANAGER", "CASHIER"], None).await?;
+    let (_, _, _, rid) = authorize(&s, &h, &["ADMIN", "MANAGER", "CASHIER"], None).await?;
     let target_id = if body.is_empty() {
         None
     } else {
@@ -1337,7 +1347,9 @@ async fn admin_data_dir(
     h: &HeaderMap,
 ) -> Result<(String, String, String, String, std::path::PathBuf), AppError> {
     let (actor_id, actor_label, actor_role, rid) = authorize(s, h, &["ADMIN"], None).await?;
-    let rows = sqlx::query("PRAGMA database_list").fetch_all(&s.pool).await?;
+    let rows = sqlx::query("PRAGMA database_list")
+        .fetch_all(&s.pool)
+        .await?;
     for row in rows {
         let name: String = row.try_get("name")?;
         if name == "main" {
@@ -1349,7 +1361,9 @@ async fn admin_data_dir(
             }
         }
     }
-    Err(bad("Backup is only supported for file-backed SQLite databases"))
+    Err(bad(
+        "Backup is only supported for file-backed SQLite databases",
+    ))
 }
 
 fn map_backup_err(err: crate::local_database::BackupError) -> AppError {
@@ -1386,7 +1400,10 @@ fn parse_backup_source(
     let is_octet = h
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .map(|ct| ct.to_ascii_lowercase().starts_with("application/octet-stream"))
+        .map(|ct| {
+            ct.to_ascii_lowercase()
+                .starts_with("application/octet-stream")
+        })
         .unwrap_or(false);
     if is_octet {
         if body.is_empty() {
@@ -1396,12 +1413,25 @@ fn parse_backup_source(
     }
     let payload: Value =
         serde_json::from_slice(&body).map_err(|_| bad("Invalid JSON backup payload"))?;
-    if let Some(b64) = payload.get("data_base64").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
-        let raw_b64 = b64.split_once("base64,").map(|(_, rest)| rest).unwrap_or(b64);
+    if let Some(b64) = payload
+        .get("data_base64")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let raw_b64 = b64
+            .split_once("base64,")
+            .map(|(_, rest)| rest)
+            .unwrap_or(b64);
         let decoded = crate::printer::base64_decode_simple(raw_b64).map_err(|e| bad(&e))?;
         return Ok((None, Some(decoded)));
     }
-    if let Some(name) = payload.get("name").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(name) = payload
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return Ok((Some(name.to_string()), None));
     }
     Err(bad("Provide 'name' or 'data_base64'"))
@@ -1477,8 +1507,7 @@ async fn backup_config(
         cfg.auto_backup_enabled = enabled;
     }
     crate::local_database::save_config(&dir, &cfg).map_err(map_backup_err)?;
-    let resolved =
-        crate::local_database::resolve_backup_dir(&dir, &cfg).map_err(map_backup_err)?;
+    let resolved = crate::local_database::resolve_backup_dir(&dir, &cfg).map_err(map_backup_err)?;
     ok(backup_config_json(&cfg, &resolved))
 }
 
@@ -2524,9 +2553,15 @@ mod sale_tests {
         );
         let (status, summary) = call(&app, "GET", "dashboard/summary", Value::Null, token).await;
         assert_eq!(status, 200, "{summary}");
-        assert_eq!(summary["data"]["today"]["refunds"]["total_refunds_paise"], total);
+        assert_eq!(
+            summary["data"]["today"]["refunds"]["total_refunds_paise"],
+            total
+        );
         assert_eq!(summary["data"]["today"]["net_collections_paise"], 0);
-        assert_eq!(summary["data"]["today"]["receivables"]["total_receivables_paise"], 0);
+        assert_eq!(
+            summary["data"]["today"]["receivables"]["total_receivables_paise"],
+            0
+        );
         let customer: (i64, i64) = sqlx::query_as(
             "SELECT total_spend_paise,loyalty_points FROM customers WHERE phone LIKE '%9876543210'",
         )
@@ -2688,7 +2723,14 @@ mod sale_tests {
         assert_eq!(cfg["data"]["retention_count"], 5);
         assert_eq!(cfg["data"]["auto_backup_enabled"], false);
 
-        let (st, created) = call(&app, "POST", "backups", json!({"reason":"test"}), admin_token).await;
+        let (st, created) = call(
+            &app,
+            "POST",
+            "backups",
+            json!({"reason":"test"}),
+            admin_token,
+        )
+        .await;
         assert_eq!(st, 200, "{created}");
         let name = created["data"]["name"].as_str().unwrap().to_string();
 
@@ -2696,7 +2738,14 @@ mod sale_tests {
         assert_eq!(st, 200, "{list}");
         assert_eq!(list["data"]["backups"].as_array().unwrap().len(), 1);
 
-        let (st, verified) = call(&app, "POST", "backups/verify", json!({"name": name}), admin_token).await;
+        let (st, verified) = call(
+            &app,
+            "POST",
+            "backups/verify",
+            json!({"name": name}),
+            admin_token,
+        )
+        .await;
         assert_eq!(st, 200, "{verified}");
         assert_eq!(verified["data"]["valid"], true);
 
@@ -2706,7 +2755,9 @@ mod sale_tests {
             .header("authorization", format!("Bearer {admin_token}"))
             .body(axum::body::Body::empty())
             .unwrap();
-        let dl_res = tower::ServiceExt::oneshot(app.clone(), dl_req).await.unwrap();
+        let dl_res = tower::ServiceExt::oneshot(app.clone(), dl_req)
+            .await
+            .unwrap();
         assert_eq!(dl_res.status(), 200);
         let dl_bytes = http_body_util::BodyExt::collect(dl_res.into_body())
             .await
@@ -2714,7 +2765,14 @@ mod sale_tests {
             .to_bytes();
         assert!(dl_bytes.starts_with(b"SQLite format 3\0"));
 
-        let (st, restored) = call(&app, "POST", "backups/restore", json!({"name": name}), admin_token).await;
+        let (st, restored) = call(
+            &app,
+            "POST",
+            "backups/restore",
+            json!({"name": name}),
+            admin_token,
+        )
+        .await;
         assert_eq!(st, 200, "{restored}");
         assert_eq!(restored["data"]["staged"], true);
         assert_eq!(restored["data"]["restart_required"], true);
@@ -2991,7 +3049,14 @@ mod sale_tests {
         assert_eq!(ph["data"][0]["cost_per_unit_paise"], 40000);
 
         // 2. Create menu item "Paneer Tikka" and attach recipe (250 g Paneer + 100 ml Cream)
-        let (st, cat) = call(&app, "POST", "menu/categories", json!({"name":"Phase6 Starters"}), token).await;
+        let (st, cat) = call(
+            &app,
+            "POST",
+            "menu/categories",
+            json!({"name":"Phase6 Starters"}),
+            token,
+        )
+        .await;
         assert_eq!(st, 200, "{cat}");
         let cat_id = cat["data"]["id"].as_str().unwrap();
         let (st, dish) = call(
@@ -3121,13 +3186,29 @@ mod sale_tests {
         assert_eq!(st, 200);
         let ord2_id = ord2["data"]["id"].as_str().unwrap();
         assert_eq!(
-            call(&app, "PUT", &format!("orders/{ord2_id}/status"), json!({"status":"CONFIRMED"}), token).await.0,
+            call(
+                &app,
+                "PUT",
+                &format!("orders/{ord2_id}/status"),
+                json!({"status":"CONFIRMED"}),
+                token
+            )
+            .await
+            .0,
             200
         );
         let (_, items) = call(&app, "GET", "inventory/items", Value::Null, token).await;
         assert!((get_stock(&items, paneer_id) - 4.5).abs() < 1e-6);
         assert_eq!(
-            call(&app, "PUT", &format!("orders/{ord2_id}/status"), json!({"status":"CANCELLED"}), token).await.0,
+            call(
+                &app,
+                "PUT",
+                &format!("orders/{ord2_id}/status"),
+                json!({"status":"CANCELLED"}),
+                token
+            )
+            .await
+            .0,
             200
         );
         let (_, items) = call(&app, "GET", "inventory/items", Value::Null, token).await;
@@ -3145,11 +3226,27 @@ mod sale_tests {
         assert_eq!(st, 200);
         let ord3_id = ord3["data"]["id"].as_str().unwrap();
         assert_eq!(
-            call(&app, "PUT", &format!("orders/{ord3_id}/status"), json!({"status":"PREPARING"}), token).await.0,
+            call(
+                &app,
+                "PUT",
+                &format!("orders/{ord3_id}/status"),
+                json!({"status":"PREPARING"}),
+                token
+            )
+            .await
+            .0,
             200
         );
         assert_eq!(
-            call(&app, "PUT", &format!("orders/{ord3_id}/status"), json!({"status":"CANCELLED"}), token).await.0,
+            call(
+                &app,
+                "PUT",
+                &format!("orders/{ord3_id}/status"),
+                json!({"status":"CANCELLED"}),
+                token
+            )
+            .await
+            .0,
             200
         );
         let (_, items) = call(&app, "GET", "inventory/items", Value::Null, token).await;
@@ -3168,7 +3265,17 @@ mod sale_tests {
         assert!((restocked["data"]["current_stock"].as_f64().unwrap() - 5.0).abs() < 1e-6);
 
         // 9. Settle ord1 and issue partial refund, then verify daily closing report = payments - refunds
-        let ord1_total = call(&app, "GET", &format!("orders/{ord1_id}"), Value::Null, token).await.1["data"]["total_amount_paise"].as_i64().unwrap();
+        let ord1_total = call(
+            &app,
+            "GET",
+            &format!("orders/{ord1_id}"),
+            Value::Null,
+            token,
+        )
+        .await
+        .1["data"]["total_amount_paise"]
+            .as_i64()
+            .unwrap();
         let (st, _) = call(
             &app,
             "POST",

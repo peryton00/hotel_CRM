@@ -1731,7 +1731,10 @@ export class ThermalReceiptModalComponent {
   } | null>(null);
 
   private receiptOrder(ord: Order): Order {
-    const taxable = Math.max(0, Math.round(((ord.subtotal || 0) - (ord.discountAmount || 0)) * 100) / 100);
+    const taxable = Math.max(
+      0,
+      Math.round(((ord.subtotal || 0) - (ord.discountAmount || 0)) * 100) / 100,
+    );
     const roundOffAmount =
       Math.round(
         (ord.totalAmount - taxable - (ord.taxAmount || 0) - (ord.serviceChargeAmount || 0)) * 100,

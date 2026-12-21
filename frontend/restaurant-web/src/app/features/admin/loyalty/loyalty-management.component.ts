@@ -328,12 +328,16 @@ import { EmptyStateComponent } from '../../../shared/components/empty-state/empt
                           ></div>
                         </div>
                         <span class="progress-label">
-                          <strong>{{ getRewardCycleInfo(cust).cycleVisits }} / {{ getRewardCycleInfo(cust).target }}</strong>
+                          <strong
+                            >{{ getRewardCycleInfo(cust).cycleVisits }} /
+                            {{ getRewardCycleInfo(cust).target }}</strong
+                          >
                           @if (getRewardCycleInfo(cust).visitsAway === 0) {
                             • Reward unlocked!
                           } @else {
                             • next reward {{ getRewardCycleInfo(cust).visitsAway }}
-                            {{ getRewardCycleInfo(cust).visitsAway === 1 ? 'visit' : 'visits' }} away
+                            {{ getRewardCycleInfo(cust).visitsAway === 1 ? 'visit' : 'visits' }}
+                            away
                           }
                         </span>
                       </div>
@@ -1240,7 +1244,8 @@ export class LoyaltyManagementComponent {
     const target = Math.max(1, this.milestoneReward().targetVisits || 7);
     const visits = Math.max(0, cust.visitCount || 0);
     const cycleVisits = visits === 0 ? 0 : visits % target === 0 ? target : visits % target;
-    const visitsAway = visits === 0 ? target : visits % target === 0 ? 0 : target - (visits % target);
+    const visitsAway =
+      visits === 0 ? target : visits % target === 0 ? 0 : target - (visits % target);
     const progressPercent = Math.min(100, Math.round((cycleVisits / target) * 100));
     return { cycleVisits, target, visitsAway, progressPercent };
   }
@@ -1249,7 +1254,12 @@ export class LoyaltyManagementComponent {
     const activeIds = new Set(
       this.dataService
         .couponAssignments()
-        .filter((a) => a.customerId === customerId && a.status === 'ACTIVE' && a.redemptionsUsed < a.maxRedemptions)
+        .filter(
+          (a) =>
+            a.customerId === customerId &&
+            a.status === 'ACTIVE' &&
+            a.redemptionsUsed < a.maxRedemptions,
+        )
         .map((a) => a.couponId),
     );
     return this.dataService

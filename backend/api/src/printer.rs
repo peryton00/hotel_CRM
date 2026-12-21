@@ -315,16 +315,16 @@ pub async fn print_raw_bytes(
             }
         }
     } else {
-        let resolved_name = if let Some(name) = printer_name.map(str::trim).filter(|s| !s.is_empty())
-        {
-            name.to_string()
-        } else {
-            let list = list_system_printers().await;
-            list.into_iter()
-                .find(|p| p.is_default)
-                .map(|p| p.name)
-                .unwrap_or_else(|| "POS-80".to_string())
-        };
+        let resolved_name =
+            if let Some(name) = printer_name.map(str::trim).filter(|s| !s.is_empty()) {
+                name.to_string()
+            } else {
+                let list = list_system_printers().await;
+                list.into_iter()
+                    .find(|p| p.is_default)
+                    .map(|p| p.name)
+                    .unwrap_or_else(|| "POS-80".to_string())
+            };
 
         match print_raw_windows(&resolved_name, bytes) {
             Ok(written) => {
@@ -626,7 +626,10 @@ fn write_invoice_items(b: &mut EscPosBuilder, items: &[InvoiceLineItem]) {
             b.kv(&label, &amt);
         } else {
             b.line(&item.name);
-            b.kv(&format!("  {} x {}", item.quantity, fmt_paise(item.unit_price_paise)), &amt);
+            b.kv(
+                &format!("  {} x {}", item.quantity, fmt_paise(item.unit_price_paise)),
+                &amt,
+            );
         }
     }
     b.hr();
@@ -735,7 +738,10 @@ pub fn format_consolidated_invoice(width: PaperWidth, data: &InvoicePrintData) -
     b.bold(true);
     b.kv("GRAND TOTAL", &fmt_paise(data.final_amount_paise));
     b.bold(false);
-    b.kv("Payment:", &format!("{} ({})", data.payment_method, data.payment_status));
+    b.kv(
+        "Payment:",
+        &format!("{} ({})", data.payment_method, data.payment_status),
+    );
     b.hr();
     b.align(1);
     b.line("Thank you! Visit again.");
@@ -763,7 +769,10 @@ pub fn format_split_receipt(width: PaperWidth, data: &SplitReceiptPrintData) -> 
     }
     b.kv("Share Subtotal", &fmt_paise(data.subtotal_paise));
     if data.discount_paise > 0 {
-        b.kv("Share Discount", &format!("-{}", fmt_paise(data.discount_paise)));
+        b.kv(
+            "Share Discount",
+            &format!("-{}", fmt_paise(data.discount_paise)),
+        );
     }
     if data.tax_paise > 0 {
         b.kv("Share Tax", &fmt_paise(data.tax_paise));
@@ -775,7 +784,10 @@ pub fn format_split_receipt(width: PaperWidth, data: &SplitReceiptPrintData) -> 
     b.bold(true);
     b.kv("SHARE TOTAL", &fmt_paise(data.share_total_paise));
     b.bold(false);
-    b.kv("Payment:", &format!("{} ({})", data.payment_method, data.payment_status));
+    b.kv(
+        "Payment:",
+        &format!("{} ({})", data.payment_method, data.payment_status),
+    );
     b.hr();
     b.align(1);
     b.line("Thank you!");
@@ -815,7 +827,11 @@ pub fn format_refund_receipt(width: PaperWidth, data: &RefundReceiptPrintData) -
     b.cut()
 }
 
-pub fn format_test_receipt(width: PaperWidth, restaurant_name: &str, printer_label: &str) -> Vec<u8> {
+pub fn format_test_receipt(
+    width: PaperWidth,
+    restaurant_name: &str,
+    printer_label: &str,
+) -> Vec<u8> {
     let mut b = EscPosBuilder::new(width);
     b.align(1);
     b.bold(true);
@@ -824,7 +840,10 @@ pub fn format_test_receipt(width: PaperWidth, restaurant_name: &str, printer_lab
     b.bold(false);
     b.align(0);
     b.hr();
-    b.kv("Width:", &format!("{}mm ({} cols)", width.mm(), width.columns()));
+    b.kv(
+        "Width:",
+        &format!("{}mm ({} cols)", width.mm(), width.columns()),
+    );
     b.kv("Printer:", printer_label);
     b.hr();
     b.align(1);

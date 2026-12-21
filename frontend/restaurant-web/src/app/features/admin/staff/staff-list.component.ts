@@ -912,11 +912,15 @@ interface StaffPayrollSummaryDto {
                 <div class="panel-kpi-grid" style="margin-bottom: 12px;">
                   <div class="panel-kpi-item">
                     <span class="kpi-sub-label">Advances</span>
-                    <strong class="kpi-val">{{ pr.total_advances_paise / 100 | currencyInr }}</strong>
+                    <strong class="kpi-val">{{
+                      pr.total_advances_paise / 100 | currencyInr
+                    }}</strong>
                   </div>
                   <div class="panel-kpi-item">
                     <span class="kpi-sub-label">Deductions</span>
-                    <strong class="kpi-val">{{ pr.total_deductions_paise / 100 | currencyInr }}</strong>
+                    <strong class="kpi-val">{{
+                      pr.total_deductions_paise / 100 | currencyInr
+                    }}</strong>
                   </div>
                   <div class="panel-kpi-item">
                     <span class="kpi-sub-label">Paid</span>
@@ -924,12 +928,16 @@ interface StaffPayrollSummaryDto {
                   </div>
                   <div class="panel-kpi-item highlight">
                     <span class="kpi-sub-label">Net Payable</span>
-                    <strong class="kpi-val green">{{ pr.net_payable_paise / 100 | currencyInr }}</strong>
+                    <strong class="kpi-val green">{{
+                      pr.net_payable_paise / 100 | currencyInr
+                    }}</strong>
                   </div>
                 </div>
               }
 
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;">
+              <div
+                style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;"
+              >
                 <select class="form-select" [(ngModel)]="payrollForm.entry_type">
                   <option value="ADVANCE">Advance</option>
                   <option value="DEDUCTION">Deduction</option>
@@ -968,7 +976,9 @@ interface StaffPayrollSummaryDto {
               </button>
 
               @if (panelPayroll()?.entries?.length) {
-                <div style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto;">
+                <div
+                  style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto;"
+                >
                   @for (entry of panelPayroll()!.entries; track entry.id) {
                     <div
                       style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,0.03); font-size: 0.78rem;"
@@ -979,7 +989,8 @@ interface StaffPayrollSummaryDto {
                           <span class="text-muted"> · {{ entry.notes }}</span>
                         }
                         <div class="text-muted" style="font-size: 0.7rem;">
-                          {{ entry.payment_method || 'CASH' }} · {{ entry.created_at | date: 'shortDate' }}
+                          {{ entry.payment_method || 'CASH' }} ·
+                          {{ entry.created_at | date: 'shortDate' }}
                         </div>
                       </div>
                       <strong>{{ entry.amount_paise / 100 | currencyInr }}</strong>

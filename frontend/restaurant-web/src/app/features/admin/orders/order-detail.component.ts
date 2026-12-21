@@ -254,7 +254,11 @@ import { ThermalReceiptModalComponent } from '../../../shared/components/thermal
                 </div>
                 @if (ord.discountAmount > 0) {
                   <div class="sum-row discount">
-                    <span>{{ ord.appliedCouponCode ? 'Applied Coupon (' + ord.appliedCouponCode + ')' : 'Discount' }}</span>
+                    <span>{{
+                      ord.appliedCouponCode
+                        ? 'Applied Coupon (' + ord.appliedCouponCode + ')'
+                        : 'Discount'
+                    }}</span>
                     <span>-{{ ord.discountAmount | currencyInr }}</span>
                   </div>
                 }

@@ -254,7 +254,11 @@ pub(super) async fn authorize(
     .ok_or_else(unauthorized)?;
 
     let role_upper = role.to_uppercase();
-    if role_upper == "ADMIN" || allowed_roles.iter().any(|r| r.eq_ignore_ascii_case(&role_upper)) {
+    if role_upper == "ADMIN"
+        || allowed_roles
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(&role_upper))
+    {
         return Ok((id, label, role_upper, rid));
     }
     if let Some(perm) = required_permission {

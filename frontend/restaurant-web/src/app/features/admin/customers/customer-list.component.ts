@@ -147,7 +147,9 @@ import { ToastService } from '../../../core/services/toast.service';
                     <app-status-badge [status]="cust.status"></app-status-badge>
                   </td>
                   <td>
-                    <div><strong>{{ cust.visitCount }}</strong> visits</div>
+                    <div>
+                      <strong>{{ cust.visitCount }}</strong> visits
+                    </div>
                     <div class="pts-text">
                       {{ getRewardCycle(cust).cycleVisits }} / {{ getRewardCycle(cust).target }} •
                       @if (getRewardCycle(cust).visitsAway === 0) {
@@ -159,7 +161,11 @@ import { ToastService } from '../../../core/services/toast.service';
                     </div>
                   </td>
                   <td>
-                    <span class="badge" [class.badge-gold]="getWalletCount(cust.id) > 0" [class.badge-outline]="getWalletCount(cust.id) === 0">
+                    <span
+                      class="badge"
+                      [class.badge-gold]="getWalletCount(cust.id) > 0"
+                      [class.badge-outline]="getWalletCount(cust.id) === 0"
+                    >
                       {{ getWalletCount(cust.id) }} active
                     </span>
                   </td>
@@ -595,15 +601,20 @@ export class CustomerListComponent {
     const target = Math.max(1, this.dataService.milestoneRewardConfig().targetVisits || 7);
     const visits = Math.max(0, cust.visitCount || 0);
     const cycleVisits = visits === 0 ? 0 : visits % target === 0 ? target : visits % target;
-    const visitsAway = visits === 0 ? target : visits % target === 0 ? 0 : target - (visits % target);
+    const visitsAway =
+      visits === 0 ? target : visits % target === 0 ? 0 : target - (visits % target);
     return { cycleVisits, target, visitsAway };
   }
 
   getWalletCount(customerId: string): number {
     return this.dataService
       .couponAssignments()
-      .filter((a) => a.customerId === customerId && a.status === 'ACTIVE' && a.redemptionsUsed < a.maxRedemptions)
-      .length;
+      .filter(
+        (a) =>
+          a.customerId === customerId &&
+          a.status === 'ACTIVE' &&
+          a.redemptionsUsed < a.maxRedemptions,
+      ).length;
   }
 
   openAddModal(): void {

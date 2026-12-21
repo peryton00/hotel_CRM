@@ -419,7 +419,11 @@ import { AdminAuthService } from '../../../core/services/admin-auth.service';
                               >Split Bills for {{ ord.orderNumber }} ({{
                                 sessionSplits(ord).length
                               }}
-                              Payable Bills)@if (getRemainingSplitBalance(ord) > 0) { • Remaining: {{ getRemainingSplitBalance(ord) | currencyInr }}}</span>
+                              Payable Bills)
+                              @if (getRemainingSplitBalance(ord) > 0) {
+                                • Remaining: {{ getRemainingSplitBalance(ord) | currencyInr }}
+                              }
+                            </span>
                           </div>
                           <button
                             type="button"
@@ -1182,7 +1186,9 @@ import { AdminAuthService } from '../../../core/services/admin-auth.service';
                       </div>
                     }
                   </div>
-                  <div style="margin-top: 10px; font-size: 0.75rem; color: var(--color-text-muted);">
+                  <div
+                    style="margin-top: 10px; font-size: 0.75rem; color: var(--color-text-muted);"
+                  >
                     Unallocated: {{ getCustomUnallocated(ord) | currencyInr }}
                   </div>
                 </div>

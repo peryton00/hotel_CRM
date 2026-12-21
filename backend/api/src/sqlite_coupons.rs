@@ -200,9 +200,8 @@ pub(super) async fn save(
     phone: Option<&str>,
     amount: i64,
 ) -> Result<Value, AppError> {
-    let normalized_phone = phone.map(|p| {
-        super::guest_records::normalize_phone(p).unwrap_or_else(|| p.trim().to_owned())
-    });
+    let normalized_phone = phone
+        .map(|p| super::guest_records::normalize_phone(p).unwrap_or_else(|| p.trim().to_owned()));
     let row=sqlx::query("INSERT INTO coupon_redemptions(id,coupon_id,order_id,customer_phone,discount_applied_paise) VALUES(?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET coupon_id=excluded.coupon_id,customer_phone=excluded.customer_phone,discount_applied_paise=excluded.discount_applied_paise RETURNING *").bind(Uuid::new_v4().to_string()).bind(c["id"].as_str()).bind(id).bind(normalized_phone).bind(amount).fetch_one(db).await?;
     record(row)
 }

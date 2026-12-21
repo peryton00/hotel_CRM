@@ -155,13 +155,24 @@ import { ToastService } from '../../../core/services/toast.service';
 
       @if (showForgotModal()) {
         <div class="modal-backdrop" (click)="closeForgotModal()">
-          <div class="forgot-modal" (click)="$event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="forgotModalTitle">
+          <div
+            class="forgot-modal"
+            (click)="$event.stopPropagation()"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="forgotModalTitle"
+          >
             <div class="forgot-modal-header">
               <div>
                 <h2 id="forgotModalTitle">Reset Admin Password</h2>
                 <p>Verify via WhatsApp OTP sent to the registered admin number</p>
               </div>
-              <button type="button" class="icon-close-btn" (click)="closeForgotModal()" aria-label="Close">
+              <button
+                type="button"
+                class="icon-close-btn"
+                (click)="closeForgotModal()"
+                aria-label="Close"
+              >
                 <i class="ph ph-x"></i>
               </button>
             </div>
@@ -190,7 +201,11 @@ import { ToastService } from '../../../core/services/toast.service';
                     <span>{{ forgotError() }}</span>
                   </div>
                 }
-                <button type="submit" class="btn btn-primary submit-btn" [disabled]="forgotLoading()">
+                <button
+                  type="submit"
+                  class="btn btn-primary submit-btn"
+                  [disabled]="forgotLoading()"
+                >
                   <i class="ph ph-whatsapp-logo"></i>
                   <span>{{ forgotLoading() ? 'Sending OTP...' : 'Send OTP to WhatsApp' }}</span>
                 </button>
@@ -201,7 +216,9 @@ import { ToastService } from '../../../core/services/toast.service';
               <form (ngSubmit)="verifyForgotOtp()" class="login-form">
                 <div class="otp-info-banner">
                   <i class="ph ph-whatsapp-logo"></i>
-                  <span>OTP sent to WhatsApp number <strong>{{ maskedPhone() }}</strong></span>
+                  <span
+                    >OTP sent to WhatsApp number <strong>{{ maskedPhone() }}</strong></span
+                  >
                 </div>
                 <div class="form-group">
                   <label class="form-label" for="forgotOtp">6-Digit OTP</label>
@@ -662,27 +679,28 @@ export class AdminLoginComponent implements OnInit {
         this.firstAdmin() ? this.adminPhone : undefined,
       )
       .subscribe({
-      next: (res) => {
-        this.isLoading.set(false);
-        if (res.success) {
-          const role = res.user?.role || this.auth.staffRole();
-          const name = res.user?.name || this.loginId;
-          this.toastService.success(`Welcome, ${name}! (${role}) Access authorized.`);
-          const targetRoute = this.auth.getDefaultRouteForRole();
-          this.router.navigate([targetRoute]);
-        } else {
+        next: (res) => {
+          this.isLoading.set(false);
+          if (res.success) {
+            const role = res.user?.role || this.auth.staffRole();
+            const name = res.user?.name || this.loginId;
+            this.toastService.success(`Welcome, ${name}! (${role}) Access authorized.`);
+            const targetRoute = this.auth.getDefaultRouteForRole();
+            this.router.navigate([targetRoute]);
+          } else {
+            this.errorMessage.set(
+              res.message ||
+                'Invalid credentials. Please verify your ID and password on this till.',
+            );
+          }
+        },
+        error: () => {
+          this.isLoading.set(false);
           this.errorMessage.set(
-            res.message || 'Invalid credentials. Please verify your ID and password on this till.',
+            'Authentication failed. Access is restricted to credentials on this till.',
           );
-        }
-      },
-      error: () => {
-        this.isLoading.set(false);
-        this.errorMessage.set(
-          'Authentication failed. Access is restricted to credentials on this till.',
-        );
-      },
-    });
+        },
+      });
   }
 
   openForgotModal(): void {

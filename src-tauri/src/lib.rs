@@ -16,7 +16,10 @@ impl AppShutdownState {
     fn shutdown(&self) {
         if let Ok(mut bridge) = self.bridge.lock() {
             if let Some(mut child) = bridge.take() {
-                log::info!("Stopping WhatsApp bridge child process (pid {})...", child.id());
+                log::info!(
+                    "Stopping WhatsApp bridge child process (pid {})...",
+                    child.id()
+                );
                 let _ = child.kill();
                 let _ = child.wait();
             }
@@ -36,8 +39,12 @@ impl AppShutdownState {
 }
 
 fn acquire_single_instance_lock(data_dir: &Path) -> Result<(std::fs::File, PathBuf), String> {
-    std::fs::create_dir_all(data_dir)
-        .map_err(|e| format!("Failed to create app data directory {}: {e}", data_dir.display()))?;
+    std::fs::create_dir_all(data_dir).map_err(|e| {
+        format!(
+            "Failed to create app data directory {}: {e}",
+            data_dir.display()
+        )
+    })?;
     let lock_path = data_dir.join("hotel_crm.lock");
 
     let mut opts = std::fs::OpenOptions::new();
@@ -50,9 +57,12 @@ fn acquire_single_instance_lock(data_dir: &Path) -> Result<(std::fs::File, PathB
         opts.share_mode(0);
     }
 
-    let mut file = opts
-        .open(&lock_path)
-        .map_err(|e| format!("Lock file {} is held by another instance ({e})", lock_path.display()))?;
+    let mut file = opts.open(&lock_path).map_err(|e| {
+        format!(
+            "Lock file {} is held by another instance ({e})",
+            lock_path.display()
+        )
+    })?;
 
     let _ = writeln!(file, "{}", std::process::id());
     let _ = file.flush();
@@ -75,7 +85,10 @@ fn check_port_available(port: u16, service_name: &str) -> bool {
     }
 }
 
-fn start_bridge(data_dir: &std::path::Path, bridge_secret: &str) -> std::io::Result<std::process::Child> {
+fn start_bridge(
+    data_dir: &std::path::Path,
+    bridge_secret: &str,
+) -> std::io::Result<std::process::Child> {
     let mut cmd = if cfg!(debug_assertions) {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../whatsapp-bridge");
         let mut cmd = std::process::Command::new("node");
