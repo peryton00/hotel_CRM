@@ -3,14 +3,12 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ForkKnife,
   Armchair,
   ArrowRight,
   ArrowUpRight,
   CalendarCheck,
   Star,
   ChatCircleDots,
-  MapPin,
   Phone,
   Clock,
   Sparkle,
@@ -268,12 +266,27 @@ export default function CustomerFrontHomeScreen() {
     if (isSubmittingFeedbackRef.current || isSubmittingFeedback) return;
     if (feedbackHoneypot) return;
 
+    const rawFeedbackPhone = feedbackPhone.trim();
+    let cleanFeedbackPhone: string | undefined;
+    if (rawFeedbackPhone) {
+      const digits = rawFeedbackPhone.replace(/\D/g, '');
+      const normalized = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+      if (!/^\d{10}$/.test(normalized) || /^(\d)\1{9}$/.test(normalized)) {
+        dynaura.error({
+          title: 'Invalid Mobile Number',
+          description: 'Please enter a valid 10-digit mobile number or leave it blank.',
+        });
+        return;
+      }
+      cleanFeedbackPhone = normalized;
+    }
+
     isSubmittingFeedbackRef.current = true;
     setIsSubmittingFeedback(true);
     try {
       await createFeedback({
         customer_name: feedbackName.trim() || undefined,
-        customer_phone: feedbackPhone.trim() || undefined,
+        customer_phone: cleanFeedbackPhone,
         rating: feedbackRating,
         comments: feedbackComment.trim() || undefined,
         honeypot: feedbackHoneypot || undefined,
@@ -353,6 +366,27 @@ export default function CustomerFrontHomeScreen() {
 
       {/* ── Main Content Container ─────────────────────────────────────────── */}
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-8 py-5 space-y-9 animate-fade-in">
+        {!isLoading && !isOnline && (
+          <div className="px-4 py-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/40 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0 animate-pulse" />
+              <div>
+                <div className="font-bold text-amber-900 dark:text-amber-200 uppercase tracking-wide text-[11px]">
+                  Restaurant Offline • Digital Ordering Paused
+                </div>
+                <p className="text-amber-800/90 dark:text-amber-300/80 text-[11px] mt-0.5">
+                  Our POS system is currently unreachable. You can browse the menu, or call us directly to place an order.
+                </p>
+              </div>
+            </div>
+            <a
+              href={`tel:${restaurantPhone}`}
+              className="px-3 py-1.5 rounded-xl bg-amber-200/80 dark:bg-amber-900/60 text-amber-950 dark:text-amber-100 font-bold text-[11px] shrink-0"
+            >
+              Call
+            </a>
+          </div>
+        )}
         {/* Hero Section */}
         {isLoading ? (
           <div className="h-64 sm:h-72 rounded-3xl bg-neutral-200/80 dark:bg-neutral-800/80 animate-pulse" />

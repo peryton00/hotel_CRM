@@ -189,68 +189,115 @@ import {
           <app-skeleton variant="chart" />
         } @else {
           <div class="dashboard-panel chart-panel">
-            <div class="panel-header">
+            <div class="panel-header chart-panel-header">
               <div class="panel-title-wrap">
                 <h2 class="heading-card">{{ chartTitle() }}</h2>
                 <span class="text-muted text-xs">{{ chartSubtitle() }}</span>
               </div>
-              <div class="chart-legend-inline">
-                @for (leg of chartLegend(); track leg.label) {
-                  <span class="legend-item"
-                    ><span class="dot" [class]="leg.dotClass"></span> {{ leg.label }}</span
-                  >
+              <div class="chart-meta-strip">
+                @if (chartSummary().hasSales) {
+                  <div class="chart-stat-pill">
+                    <span class="chart-stat-label">Total</span>
+                    <span class="chart-stat-value">₹{{ chartSummary().total | number }}</span>
+                  </div>
+                  @if (chartSummary().peakLabel) {
+                    <div class="chart-stat-pill peak">
+                      <span class="dot gold"></span>
+                      <span class="chart-stat-label">Peak {{ chartSummary().peakLabel }}</span>
+                      <span class="chart-stat-value"
+                        >₹{{ chartSummary().peakAmount | number }}</span
+                      >
+                    </div>
+                  }
+                } @else {
+                  <div class="chart-legend-inline">
+                    <span class="legend-item"
+                      ><span class="dot dark"></span> No sales recorded</span
+                    >
+                  </div>
                 }
               </div>
             </div>
 
             <div class="svg-chart-wrap">
-              <svg viewBox="0 0 520 180" class="bar-chart-svg">
-                <line x1="40" y1="140" x2="500" y2="140" class="chart-grid-line" stroke-width="1" />
-                <line
-                  x1="40"
-                  y1="80"
-                  x2="500"
-                  y2="80"
-                  class="chart-grid-line dashed"
-                  stroke-dasharray="3,3"
-                />
-                <line x1="40" y1="20" x2="500" y2="20" stroke="transparent" />
+              <svg
+                viewBox="0 0 520 180"
+                class="bar-chart-svg"
+                role="img"
+                [attr.aria-label]="chartTitle()"
+              >
+                @for (tick of chartYAxisTicks(); track tick.y) {
+                  <line
+                    x1="48"
+                    [attr.y1]="tick.y"
+                    x2="504"
+                    [attr.y2]="tick.y"
+                    class="chart-grid-line"
+                    [class.dashed]="tick.y < 140"
+                    [attr.stroke-dasharray]="tick.y < 140 ? '3,3' : null"
+                    stroke-width="1"
+                  />
+                  <text
+                    x="40"
+                    [attr.y]="tick.y + 3"
+                    font-size="10"
+                    class="chart-axis-text"
+                    text-anchor="end"
+                  >
+                    {{ tick.label }}
+                  </text>
+                }
 
-                <text x="32" y="143" font-size="10" class="chart-axis-text" text-anchor="end">
-                  0
-                </text>
-                <text x="32" y="83" font-size="10" class="chart-axis-text" text-anchor="end">
-                  20k
-                </text>
-                <text x="32" y="23" font-size="10" class="chart-axis-text" text-anchor="end">
-                  40k
-                </text>
-
-                <!-- Bars -->
                 <g class="bars-group">
                   @for (bar of chartBars(); track bar.label) {
-                    <rect
-                      [attr.x]="bar.x"
-                      [attr.y]="bar.y"
-                      width="28"
-                      [attr.height]="bar.height"
-                      rx="4"
-                      [attr.fill]="bar.color"
-                      [attr.opacity]="bar.opacity"
-                      class="chart-bar-rect"
-                    />
-                    <text
-                      [attr.x]="bar.x + 14"
-                      y="156"
-                      font-size="11"
-                      class="chart-bar-label"
-                      text-anchor="middle"
+                    <g
+                      class="bar-column"
+                      [class.is-empty]="bar.amount === 0"
+                      [class.is-peak]="bar.isPeak"
                     >
-                      {{ bar.label }}
-                    </text>
+                      <title>{{ bar.label }}: ₹{{ bar.amount | number }}</title>
+                      @if (bar.amount > 0) {
+                        <text
+                          [attr.x]="bar.x + 14"
+                          [attr.y]="bar.y - 6"
+                          font-size="9.5"
+                          class="chart-bar-value"
+                          text-anchor="middle"
+                        >
+                          {{ bar.shortLabel }}
+                        </text>
+                      }
+                      <rect
+                        [attr.x]="bar.x"
+                        [attr.y]="bar.y"
+                        width="28"
+                        [attr.height]="bar.height"
+                        rx="4"
+                        [attr.fill]="bar.color"
+                        [attr.opacity]="bar.opacity"
+                        class="chart-bar-rect"
+                      />
+                      <text
+                        [attr.x]="bar.x + 14"
+                        y="158"
+                        font-size="11"
+                        class="chart-bar-label"
+                        text-anchor="middle"
+                      >
+                        {{ bar.label }}
+                      </text>
+                    </g>
                   }
                 </g>
               </svg>
+
+              @if (!chartSummary().hasSales) {
+                <div class="chart-empty-overlay">
+                  <i class="ph ph-chart-bar"></i>
+                  <span>No sales recorded in this period</span>
+                  <a routerLink="/admin/orders" class="chart-empty-cta">View Orders</a>
+                </div>
+              }
             </div>
           </div>
         }
@@ -501,12 +548,14 @@ import {
   styles: [
     `
       .dashboard-page {
-        display: flex;
-        flex-direction: column;
-        gap: 24px;
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 20px;
+        align-items: stretch;
       }
 
       .page-header {
+        grid-column: 1 / -1;
         display: flex;
         justify-content: space-between;
         align-items: flex-end;
@@ -627,21 +676,15 @@ import {
         }
       }
 
-      .kpi-grid {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 18px;
-
-        @media (max-width: 1100px) {
-          grid-template-columns: repeat(2, 1fr);
-        }
-
-        @media (max-width: 600px) {
-          grid-template-columns: 1fr;
-        }
+      .kpi-grid,
+      .dashboard-mid-grid,
+      .dashboard-bottom-grid {
+        display: contents;
       }
 
       .kpi-card {
+        grid-column: span 3;
+        min-width: 0;
         background: var(--color-surface);
         border: 1px solid var(--color-border);
         border-radius: 12px;
@@ -651,6 +694,14 @@ import {
         flex-direction: column;
         gap: 8px;
         transition: all var(--transition-fast);
+
+        @media (max-width: 1100px) {
+          grid-column: span 6;
+        }
+
+        @media (max-width: 600px) {
+          grid-column: 1 / -1;
+        }
 
         &:hover {
           transform: translateY(-2px);
@@ -780,18 +831,9 @@ import {
         color: #fbbf24;
       }
 
-      .dashboard-mid-grid,
-      .dashboard-bottom-grid {
-        display: grid;
-        grid-template-columns: 3fr 2fr;
-        gap: 20px;
-
-        @media (max-width: 1024px) {
-          grid-template-columns: 1fr;
-        }
-      }
-
       .dashboard-panel {
+        grid-column: span 7;
+        min-width: 0;
         background: var(--color-surface);
         border: 1px solid var(--color-border);
         border-radius: 12px;
@@ -800,6 +842,29 @@ import {
         display: flex;
         flex-direction: column;
         gap: 16px;
+
+        &.queue-panel,
+        &.tables-summary-panel {
+          grid-column: span 5;
+        }
+
+        @media (max-width: 1024px) {
+          grid-column: 1 / -1;
+
+          &.queue-panel,
+          &.tables-summary-panel {
+            grid-column: 1 / -1;
+          }
+        }
+      }
+
+      .dashboard-page > app-skeleton {
+        grid-column: span 7;
+        min-width: 0;
+
+        @media (max-width: 1024px) {
+          grid-column: 1 / -1;
+        }
       }
 
       .panel-header {
@@ -843,6 +908,41 @@ import {
         }
       }
 
+      .chart-panel-header {
+        align-items: flex-start;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .chart-meta-strip {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .chart-stat-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--color-surface-elevated, rgba(148, 163, 184, 0.1));
+        border: 1px solid var(--color-border);
+        font-size: 0.75rem;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .chart-stat-label {
+        color: var(--color-text-muted);
+        font-weight: 500;
+      }
+
+      .chart-stat-value {
+        color: var(--color-text-primary);
+        font-weight: 700;
+      }
+
       .chart-legend-inline {
         display: flex;
         align-items: center;
@@ -852,8 +952,9 @@ import {
       }
 
       .svg-chart-wrap {
+        position: relative;
         width: 100%;
-        height: 180px;
+        height: 184px;
       }
 
       .bar-chart-svg {
@@ -872,11 +973,64 @@ import {
 
       .chart-axis-text {
         fill: #94a3b8;
+        font-variant-numeric: tabular-nums;
       }
 
       .chart-bar-label {
         fill: var(--color-text-secondary);
         font-weight: 600;
+      }
+
+      .chart-bar-value {
+        fill: var(--color-text-secondary);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        opacity: 0.85;
+      }
+
+      .bar-column {
+        .chart-bar-rect {
+          transition: opacity 150ms ease-out;
+        }
+
+        &:hover .chart-bar-rect {
+          opacity: 0.88;
+        }
+      }
+
+      .chart-empty-overlay {
+        position: absolute;
+        left: 50%;
+        top: 44%;
+        transform: translate(-50%, -50%);
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: var(--color-surface);
+        border: 1px solid var(--color-border);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+        font-size: 0.75rem;
+        color: var(--color-text-secondary);
+        white-space: nowrap;
+
+        i {
+          font-size: 0.95rem;
+          color: var(--color-text-muted);
+        }
+      }
+
+      .chart-empty-cta {
+        font-weight: 600;
+        color: #c21807;
+        text-decoration: none;
+        padding-left: 6px;
+        border-left: 1px solid var(--color-border);
+
+        &:hover {
+          text-decoration: underline;
+        }
       }
 
       .theme-dark .chart-grid-line,
@@ -1429,6 +1583,37 @@ export class AdminDashboardComponent {
     return 'Sales distribution across calendar months';
   });
 
+  private formatCompactRupees(amount: number): string {
+    if (amount >= 100000) return `₹${(amount / 100000).toFixed(1).replace(/\.0$/, '')}L`;
+    if (amount >= 1000) return `₹${(amount / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    return `₹${Math.round(amount)}`;
+  }
+
+  private buildChartBars(
+    revenues: { label: string; amount: number }[],
+    minScale: number,
+    stepX: number,
+  ) {
+    const maxData = Math.max(...revenues.map((r) => r.amount), 0);
+    const scaleMax = Math.max(maxData, minScale);
+    return revenues.map((r, i) => {
+      const h = r.amount > 0 ? Math.max(8, Math.round((r.amount / scaleMax) * 112)) : 4;
+      const isPeak = r.amount > 0 && r.amount === maxData;
+      return {
+        label: r.label,
+        amount: r.amount,
+        shortLabel: this.formatCompactRupees(r.amount),
+        scaleMax,
+        isPeak,
+        x: 58 + i * stepX,
+        y: 140 - h,
+        height: h,
+        color: r.amount > 0 ? (isPeak ? '#D4AF37' : '#C21807') : '#E5DED4',
+        opacity: r.amount > 0 ? 1 : 0.45,
+      };
+    });
+  }
+
   chartBars = computed(() => {
     const tf = this.selectedTimeframe();
     const orders = this.timeframeOrders().filter((o) => o.status !== 'CANCELLED');
@@ -1444,52 +1629,25 @@ export class AdminDashboardComponent {
         { label: '09 PM', hour: 21 },
         { label: '10 PM', hour: 22 },
       ];
-      const revenues = slots.map((s) => {
-        const sum = orders
-          .filter((o) => {
-            const h = new Date(o.createdAt).getHours();
-            return Math.abs(h - s.hour) <= 1;
-          })
-          .reduce((acc, o) => acc + (o.totalAmount || 0), 0);
-        return { label: s.label, amount: sum };
-      });
-      const maxAmount = Math.max(...revenues.map((r) => r.amount), 5000);
-      return revenues.map((r, i) => {
-        const h = r.amount > 0 ? Math.max(8, Math.round((r.amount / maxAmount) * 115)) : 4;
-        return {
-          label: r.label,
-          amount: r.amount,
-          x: 55 + i * 55,
-          y: 140 - h,
-          height: h,
-          color: r.amount > 0 ? (r.amount === maxAmount ? '#D4AF37' : '#C21807') : '#E5DED4',
-          opacity: r.amount > 0 ? 1 : 0.6,
-        };
-      });
+      const revenues = slots.map((s) => ({
+        label: s.label,
+        amount: orders
+          .filter((o) => Math.abs(new Date(o.createdAt).getHours() - s.hour) <= 1)
+          .reduce((acc, o) => acc + (o.totalAmount || 0), 0),
+      }));
+      return this.buildChartBars(revenues, 5000, 55);
     }
 
     if (tf === 'week') {
       const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
       const dayIndices = [1, 2, 3, 4, 5, 6, 0];
-      const revenues = dayIndices.map((dIdx, idx) => {
-        const sum = orders
+      const revenues = dayIndices.map((dIdx, idx) => ({
+        label: days[idx],
+        amount: orders
           .filter((o) => new Date(o.createdAt).getDay() === dIdx)
-          .reduce((acc, o) => acc + (o.totalAmount || 0), 0);
-        return { label: days[idx], amount: sum };
-      });
-      const maxAmount = Math.max(...revenues.map((r) => r.amount), 10000);
-      return revenues.map((r, i) => {
-        const h = r.amount > 0 ? Math.max(8, Math.round((r.amount / maxAmount) * 115)) : 4;
-        return {
-          label: r.label,
-          amount: r.amount,
-          x: 55 + i * 60,
-          y: 140 - h,
-          height: h,
-          color: r.amount > 0 ? (r.amount === maxAmount ? '#D4AF37' : '#C21807') : '#E5DED4',
-          opacity: r.amount > 0 ? 1 : 0.6,
-        };
-      });
+          .reduce((acc, o) => acc + (o.totalAmount || 0), 0),
+      }));
+      return this.buildChartBars(revenues, 10000, 62);
     }
 
     const monthNames = [
@@ -1507,36 +1665,44 @@ export class AdminDashboardComponent {
       'Dec',
     ];
     const currentMonth = new Date().getMonth();
-    const monthsToShow: number[] = [];
+    const revenues: { label: string; amount: number }[] = [];
     for (let offset = 6; offset >= 0; offset--) {
-      monthsToShow.push((currentMonth - offset + 12) % 12);
+      const mIdx = (currentMonth - offset + 12) % 12;
+      revenues.push({
+        label: monthNames[mIdx],
+        amount: orders
+          .filter((o) => new Date(o.createdAt).getMonth() === mIdx)
+          .reduce((acc, o) => acc + (o.totalAmount || 0), 0),
+      });
     }
-    const revenues = monthsToShow.map((mIdx) => {
-      const sum = orders
-        .filter((o) => new Date(o.createdAt).getMonth() === mIdx)
-        .reduce((acc, o) => acc + (o.totalAmount || 0), 0);
-      return { label: monthNames[mIdx], amount: sum };
-    });
-    const maxAmount = Math.max(...revenues.map((r) => r.amount), 10000);
-    return revenues.map((r, i) => {
-      const h = r.amount > 0 ? Math.max(8, Math.round((r.amount / maxAmount) * 115)) : 4;
-      return {
-        label: r.label,
-        amount: r.amount,
-        x: 55 + i * 60,
-        y: 140 - h,
-        height: h,
-        color: r.amount > 0 ? (r.amount === maxAmount ? '#D4AF37' : '#C21807') : '#E5DED4',
-        opacity: r.amount > 0 ? 1 : 0.6,
-      };
-    });
+    return this.buildChartBars(revenues, 10000, 62);
+  });
+
+  chartYAxisTicks = computed(() => {
+    const scaleMax = this.chartBars()[0]?.scaleMax ?? 5000;
+    return [
+      { y: 140, label: '0' },
+      { y: 84, label: this.formatCompactRupees(scaleMax / 2).replace('₹', '') },
+      { y: 28, label: this.formatCompactRupees(scaleMax).replace('₹', '') },
+    ];
+  });
+
+  chartSummary = computed(() => {
+    const bars = this.chartBars();
+    const total = bars.reduce((sum, b) => sum + b.amount, 0);
+    const peak = bars.find((b) => b.isPeak);
+    return {
+      hasSales: total > 0,
+      total,
+      peakLabel: peak?.label ?? '',
+      peakAmount: peak?.amount ?? 0,
+    };
   });
 
   chartLegend = computed(() => {
     const bars = this.chartBars();
-    const peak = bars.find((b) => b.color === '#D4AF37' && (b as any).amount > 0);
-    const hasData = bars.some((b) => (b as any).amount > 0);
-    if (!hasData) {
+    const peak = bars.find((b) => b.isPeak);
+    if (!bars.some((b) => b.amount > 0)) {
       return [{ dotClass: 'dark', label: 'No sales recorded in this period' }];
     }
     return [

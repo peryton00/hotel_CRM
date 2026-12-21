@@ -170,6 +170,7 @@ jobs:
           ls -la supabase/*.sql
           test -f supabase/schema.sql
           test -f supabase/mock_data.sql
+          test -f supabase/reset.sql
           echo "All required Supabase SQL files are present and tracked."
 
   # =========================================================================

@@ -297,6 +297,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at);
 CREATE INDEX IF NOT EXISTS idx_orders_seating_session ON orders(restaurant_id, seating_session_id);
 CREATE INDEX IF NOT EXISTS idx_orders_table ON orders(restaurant_id, table_id);
+CREATE INDEX IF NOT EXISTS idx_orders_restaurant_status_created ON orders(restaurant_id, status, created_at);
 
 CREATE TABLE IF NOT EXISTS order_items (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -639,11 +640,13 @@ CREATE TABLE IF NOT EXISTS sync_outbox (
     idempotency_key VARCHAR(100) NOT NULL UNIQUE,
     status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
     retry_count INT NOT NULL DEFAULT 0,
+    next_retry_at TIMESTAMPTZ,
     last_error TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     synced_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_sync_outbox_pending ON sync_outbox(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_sync_outbox_retry ON sync_outbox(status, next_retry_at);
 
 CREATE TABLE IF NOT EXISTS sync_inbox (
     inbox_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

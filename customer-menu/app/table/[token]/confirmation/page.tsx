@@ -2,7 +2,7 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useParams } from 'next/navigation';
-import { Check, ForkKnife, Printer, Receipt, CheckCircle, ArrowLeft, ArrowRight, X } from '@phosphor-icons/react';
+import { Check, ForkKnife, Printer, Receipt, ArrowLeft, ArrowRight, X } from '@phosphor-icons/react';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { CustomerAccountDrawer, AccountButton } from '@/components/CustomerAccountDrawer';
 import { getCustomerOrders } from '@/lib/api';

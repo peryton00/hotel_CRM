@@ -1,10 +1,16 @@
 use axum::{
     extract::{Path, Query, State},
+    http::HeaderMap,
     Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgPool;
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -207,7 +213,8 @@ pub struct PublicOrderItem {
 
 #[derive(Debug, Deserialize)]
 pub struct PublicCreateOrderRequest {
-    pub request_id: Uuid,
+    #[serde(alias = "idempotency_key")]
+    pub request_id: Option<Uuid>,
     pub restaurant_id: Uuid,
     pub table_id: Option<Uuid>,
     pub table_number: Option<String>,
@@ -220,32 +227,174 @@ pub struct PublicCreateOrderRequest {
     pub discount_paise: Option<i64>,
 }
 
+pub(crate) fn normalize_public_phone(raw: &str) -> Result<(String, String), AppError> {
+    let digits: String = raw
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '(' | ')' | '+'))
+        .collect();
+    let local = if digits.len() == 12 && digits.starts_with("91") {
+        &digits[2..]
+    } else if digits.len() == 11 && digits.starts_with('0') {
+        &digits[1..]
+    } else {
+        digits.as_str()
+    };
+    if local.len() != 10 || !local.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(AppError::BadRequest(
+            "A 10-digit mobile number is required".into(),
+        ));
+    }
+    Ok((local.to_owned(), format!("+91{local}")))
+}
+
+fn check_operating_hours_window(
+    time: chrono::DateTime<chrono::Utc>,
+    tz: Option<&str>,
+    open_hour: u32,
+    open_min: u32,
+    close_hour: u32,
+    close_min: u32,
+) -> Result<(), AppError> {
+    use chrono::{FixedOffset, Timelike};
+    let offset_secs = match tz.unwrap_or("Asia/Kolkata") {
+        "UTC" | "Etc/UTC" => 0,
+        _ => 5 * 3600 + 30 * 60,
+    };
+    let offset = FixedOffset::east_opt(offset_secs).unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
+    let local = time.with_timezone(&offset);
+    let mins = local.hour() * 60 + local.minute();
+    let open_mins = open_hour * 60 + open_min;
+    let close_mins = close_hour * 60 + close_min;
+    let within = if open_mins <= close_mins {
+        mins >= open_mins && mins <= close_mins
+    } else {
+        mins >= open_mins || mins <= close_mins
+    };
+    if !within {
+        return Err(AppError::BadRequest(format!(
+            "Reservations are only accepted during operating hours ({open_hour:02}:{open_min:02} - {close_hour:02}:{close_min:02})"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn mask_phone(phone: &str) -> String {
+    let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+    let len = digits.len();
+    if len <= 4 {
+        return "*".repeat(len.max(4));
+    }
+    format!("{}{}", "*".repeat(len - 4), &digits[len - 4..])
+}
+
+fn rate_limit_store() -> &'static Mutex<HashMap<String, (u32, Instant)>> {
+    static STORE: OnceLock<Mutex<HashMap<String, (u32, Instant)>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn extract_client_ip(headers: &HeaderMap) -> String {
+    if let Some(ip) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return ip.to_string();
+    }
+    if let Some(ip) = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return ip.to_string();
+    }
+    "unknown".to_string()
+}
+
+fn check_rate_limit_in(
+    store: &Mutex<HashMap<String, (u32, Instant)>>,
+    key: &str,
+    limit: u32,
+    window: Duration,
+    now: Instant,
+) -> Result<(), AppError> {
+    let mut map = store
+        .lock()
+        .map_err(|_| AppError::Internal("Rate limiter lock poisoned".to_string()))?;
+    if map.len() > 1024 {
+        map.retain(|_, (_, started)| now.duration_since(*started) < window);
+    }
+    let entry = map.entry(key.to_string()).or_insert((0, now));
+    if now.duration_since(entry.1) >= window {
+        *entry = (1, now);
+        return Ok(());
+    }
+    if entry.0 >= limit {
+        return Err(AppError::TooManyRequests(
+            "Too many requests. Please wait a moment and try again.".to_string(),
+        ));
+    }
+    entry.0 += 1;
+    Ok(())
+}
+
+fn check_public_rate_limit(
+    bucket: &str,
+    ip: &str,
+    phone: Option<&str>,
+    ip_limit: u32,
+    phone_limit: u32,
+    window: Duration,
+) -> Result<(), AppError> {
+    let now = Instant::now();
+    let store = rate_limit_store();
+    check_rate_limit_in(store, &format!("{bucket}:ip:{ip}"), ip_limit, window, now)?;
+    if let Some(p) = phone.filter(|s| !s.is_empty()) {
+        check_rate_limit_in(
+            store,
+            &format!("{bucket}:phone:{p}"),
+            phone_limit,
+            window,
+            now,
+        )?;
+    }
+    Ok(())
+}
+
 pub async fn create_public_order(
     user: Option<crate::auth::AuthenticatedUser>,
+    headers: HeaderMap,
     State(pool): State<PgPool>,
     Json(req): Json<PublicCreateOrderRequest>,
 ) -> Result<Json<ApiResponse<crate::models::order::OrderWithItems>>, AppError> {
+    let client_ip = extract_client_ip(&headers);
     if req.customer_name.trim().is_empty() {
         return Err(AppError::BadRequest(
             "Customer name is required".to_string(),
         ));
     }
     let mut req = req;
-    let number = req.customer_phone.trim();
-    let local = number
-        .strip_prefix("+91")
+    let request_id = req
+        .request_id
         .or_else(|| {
-            (number.len() == 12)
-                .then(|| number.strip_prefix("91"))
-                .flatten()
+            headers
+                .get("idempotency-key")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| Uuid::parse_str(s.trim()).ok())
         })
-        .unwrap_or(number);
-    if local.len() != 10 || !local.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(AppError::BadRequest(
-            "A 10-digit mobile number is required".into(),
-        ));
-    }
-    req.customer_phone = local.to_owned();
+        .ok_or_else(|| AppError::BadRequest("request_id or idempotency_key is required".into()))?;
+    let (local_phone, _) = normalize_public_phone(&req.customer_phone)?;
+    req.customer_phone = local_phone;
+    check_public_rate_limit(
+        "public:order",
+        &client_ip,
+        Some(&req.customer_phone),
+        15,
+        8,
+        Duration::from_secs(60),
+    )?;
 
     if req.items.is_empty() {
         return Err(AppError::BadRequest(
@@ -263,7 +412,7 @@ pub async fn create_public_order(
     if let Some(id) = sqlx::query_scalar::<_, Uuid>(
         "SELECT order_id FROM guest_order_receipts WHERE request_id=$1",
     )
-    .bind(req.request_id)
+    .bind(request_id)
     .fetch_optional(&pool)
     .await?
     {
@@ -318,7 +467,7 @@ pub async fn create_public_order(
     };
 
     let order =
-        OrderRepository::create_guest_order(&pool, req.restaurant_id, create_req, req.request_id)
+        OrderRepository::create_guest_order(&pool, req.restaurant_id, create_req, request_id)
             .await?;
 
     Ok(Json(ApiResponse::success(order)))
@@ -350,7 +499,12 @@ pub async fn get_customer_orders(
     let ids: Vec<Uuid> = sqlx::query_scalar("SELECT o.id FROM orders o JOIN guest_order_receipts r ON r.order_id=o.id WHERE r.request_id=ANY($1) AND o.restaurant_id=$2 AND ($3::uuid IS NULL OR o.table_id=$3) ORDER BY o.created_at DESC")
         .bind(keys).bind(q.rid).bind(q.table_id).fetch_all(&pool).await?;
     for id in ids {
-        if let Some(order) = OrderRepository::get_order(&pool, q.rid, id).await? {
+        if let Some(mut order) = OrderRepository::get_order(&pool, q.rid, id).await? {
+            order.order.customer_phone_e164 = order
+                .order
+                .customer_phone_e164
+                .as_deref()
+                .map(mask_phone);
             orders.push(order);
         }
     }
@@ -371,9 +525,11 @@ pub struct PublicReservationRequest {
 }
 
 pub async fn create_public_reservation(
+    headers: HeaderMap,
     State(pool): State<PgPool>,
     Json(req): Json<PublicReservationRequest>,
 ) -> Result<Json<ApiResponse<crate::models::customer::Reservation>>, AppError> {
+    let client_ip = extract_client_ip(&headers);
     // PentAGI Honeypot anti-bot check
     if req
         .honeypot
@@ -391,21 +547,20 @@ pub async fn create_public_reservation(
             "Name must be at least 2 characters".to_string(),
         ));
     }
-    let clean_phone = req
-        .customer_phone
-        .chars()
-        .filter(|c| c.is_ascii_digit())
-        .collect::<String>();
-    if clean_phone.len() < 10 {
-        return Err(AppError::BadRequest(
-            "Please provide a valid 10-digit mobile number".to_string(),
-        ));
-    }
+    let (clean_phone, _) = normalize_public_phone(&req.customer_phone)?;
     if req.guest_count < 1 || req.guest_count > 30 {
         return Err(AppError::BadRequest(
             "Party size must be between 1 and 30 guests".to_string(),
         ));
     }
+    check_public_rate_limit(
+        "public:reservation",
+        &client_ip,
+        Some(&clean_phone),
+        5,
+        3,
+        Duration::from_secs(60),
+    )?;
 
     // PentAGI & Gravitas trust boundary: prevent booking a date before today or in the past
     let now = chrono::Utc::now();
@@ -414,6 +569,13 @@ pub async fn create_public_reservation(
             "Reservation date cannot be before today".to_string(),
         ));
     }
+
+    let tz: Option<String> = sqlx::query_scalar("SELECT timezone FROM restaurants WHERE id = $1")
+        .bind(req.restaurant_id)
+        .fetch_optional(&pool)
+        .await?
+        .flatten();
+    check_operating_hours_window(req.reservation_time, tz.as_deref(), 8, 0, 23, 0)?;
 
     // PentAGI Rapid Double-Click Defense:
     let recent_reservation: Option<crate::models::customer::Reservation> = sqlx::query_as(
@@ -478,9 +640,11 @@ pub struct PublicFeedbackRequest {
 }
 
 pub async fn create_public_feedback(
+    headers: HeaderMap,
     State(pool): State<PgPool>,
     Json(req): Json<PublicFeedbackRequest>,
 ) -> Result<Json<ApiResponse<crate::models::feedback::CustomerFeedback>>, AppError> {
+    let client_ip = extract_client_ip(&headers);
     // PentAGI Honeypot anti-bot check
     if req
         .honeypot
@@ -512,6 +676,14 @@ pub async fn create_public_feedback(
             "Enter your name and phone number".into(),
         ));
     }
+    check_public_rate_limit(
+        "public:feedback",
+        &client_ip,
+        clean_phone.as_deref(),
+        5,
+        3,
+        Duration::from_secs(60),
+    )?;
 
     // PentAGI Rapid Double-Click Defense:
     if let Some(ref phone) = clean_phone {
@@ -913,7 +1085,7 @@ pub async fn get_public_customer_loyalty(
 
     Ok(Json(ApiResponse::success(PublicCustomerLoyaltyResponse {
         loyalty_points,
-        phone: clean_phone,
+        phone: mask_phone(&clean_phone),
         name,
         visit_count: visits % target_visits,
         loyalty_tier: tier,
@@ -944,41 +1116,50 @@ pub async fn update_public_customer_profile(
     Json(req): Json<UpdateCustomerProfileRequest>,
 ) -> Result<Json<ApiResponse<PublicCustomerLoyaltyResponse>>, AppError> {
     require_verified_phone(&user, &req.phone)?;
-    let clean_phone: String = req.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let (clean_phone, e164) = normalize_public_phone(&req.phone)?;
     let trimmed_name = req.name.trim().to_string();
 
-    if clean_phone.len() < 10 {
-        return Err(AppError::BadRequest(
-            "Valid 10-digit mobile number required".to_string(),
-        ));
-    }
     if trimmed_name.is_empty() {
         return Err(AppError::BadRequest("Name cannot be empty".to_string()));
     }
 
-    let e164 = if clean_phone.starts_with("91") && clean_phone.len() == 12 {
-        format!("+{}", clean_phone)
-    } else {
-        format!("+91{}", clean_phone.trim_start_matches("91"))
-    };
-
-    // Upsert customer name
-    sqlx::query(
+    // Deduplicate on (restaurant_id, phone_e164) / phone before upserting
+    let updated = sqlx::query(
         r#"
-        INSERT INTO customers (restaurant_id, name, phone, phone_e164, updated_at)
-        VALUES ($1, $2, $3, $4, NOW())
-        ON CONFLICT (restaurant_id, phone) DO UPDATE
-        SET name = EXCLUDED.name,
-            phone_e164 = COALESCE(EXCLUDED.phone_e164, customers.phone_e164),
+        UPDATE customers
+        SET name = $1,
+            phone = $3,
+            phone_e164 = $4,
             updated_at = NOW()
+        WHERE restaurant_id = $2
+          AND (phone_e164 = $4 OR RIGHT(phone, 10) = RIGHT($3, 10))
         "#,
     )
-    .bind(req.restaurant_id)
     .bind(&trimmed_name)
+    .bind(req.restaurant_id)
     .bind(&clean_phone)
     .bind(&e164)
     .execute(&pool)
     .await?;
+
+    if updated.rows_affected() == 0 {
+        sqlx::query(
+            r#"
+            INSERT INTO customers (restaurant_id, name, phone, phone_e164, updated_at)
+            VALUES ($1, $2, $3, $4, NOW())
+            ON CONFLICT (restaurant_id, phone) DO UPDATE
+            SET name = EXCLUDED.name,
+                phone_e164 = COALESCE(EXCLUDED.phone_e164, customers.phone_e164),
+                updated_at = NOW()
+            "#,
+        )
+        .bind(req.restaurant_id)
+        .bind(&trimmed_name)
+        .bind(&clean_phone)
+        .bind(&e164)
+        .execute(&pool)
+        .await?;
+    }
 
     // Also update any orders under this phone that had no name or older name
     let _ = sqlx::query(
@@ -1059,4 +1240,283 @@ pub async fn claim_points(
     sqlx::query("INSERT INTO coupon_assignments(restaurant_id,customer_id,coupon_id,max_redemptions,status) VALUES($1,$2,$3,1,'ACTIVE') ON CONFLICT(coupon_id,customer_id) DO UPDATE SET max_redemptions=coupon_assignments.max_redemptions+1,status='ACTIVE'").bind(req.restaurant_id).bind(customer).bind(coupon).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(ApiResponse::success(true)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        auth::SupabaseClaims,
+        config::{AppConfig, AppState},
+        routes::create_router,
+    };
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use jsonwebtoken::{encode, EncodingKey, Header};
+    use sqlx::postgres::PgPoolOptions;
+    use tower::ServiceExt;
+
+    fn test_state() -> AppState {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://postgres:postgres@127.0.0.1:5432/hotel_crm_test")
+            .expect("lazy pool");
+        AppState {
+            pool,
+            config: AppConfig {
+                port: 3000,
+                database_url: "postgres://postgres:postgres@127.0.0.1:5432/hotel_crm_test".into(),
+                local_database_url: None,
+                device_sync_url: None,
+                device_sync_token: None,
+                is_offline_first: false,
+                supabase_jwt_secret: "test-jwt-secret-with-at-least-32-characters".into(),
+                supabase_url: None,
+                allowed_origins: vec!["http://localhost:4200".into()],
+                environment: "production".into(),
+                allow_dev_auth: false,
+            },
+        }
+    }
+
+    fn sign_diner_token(secret: &str, phone: Option<&str>) -> String {
+        let claims = SupabaseClaims {
+            sub: Uuid::new_v4().to_string(),
+            email: None,
+            phone: phone.map(str::to_string),
+            role: Some("authenticated".to_string()),
+            aud: Some("authenticated".to_string()),
+            iss: None,
+            app_metadata: None,
+            user_metadata: None,
+            exp: chrono::Utc::now().timestamp() + 3600,
+            iat: Some(chrono::Utc::now().timestamp()),
+        };
+        encode(
+            &Header::default(),
+            &claims,
+            &EncodingKey::from_secret(secret.as_bytes()),
+        )
+        .expect("jwt encode")
+    }
+
+    #[test]
+    fn mask_phone_masks_leading_digits() {
+        assert_eq!(mask_phone("9876543210"), "******3210");
+        assert_eq!(mask_phone("+91 98765-43210"), "********3210");
+        assert_eq!(mask_phone("1234"), "****");
+    }
+
+    #[test]
+    fn require_verified_phone_enforces_matching_phone_claim() {
+        let user_with_phone = crate::auth::AuthenticatedUser {
+            user_id: Uuid::new_v4(),
+            email: None,
+            role: "authenticated".into(),
+            claims: SupabaseClaims {
+                sub: Uuid::new_v4().to_string(),
+                email: None,
+                phone: Some("+919876543210".into()),
+                role: Some("authenticated".into()),
+                aud: Some("authenticated".into()),
+                iss: None,
+                app_metadata: None,
+                user_metadata: None,
+                exp: chrono::Utc::now().timestamp() + 3600,
+                iat: None,
+            },
+        };
+        assert!(require_verified_phone(&user_with_phone, "9876543210").is_ok());
+        assert!(require_verified_phone(&user_with_phone, "919876543210").is_ok());
+        assert!(matches!(
+            require_verified_phone(&user_with_phone, "9999988888"),
+            Err(AppError::Forbidden(_))
+        ));
+
+        let user_without_phone = crate::auth::AuthenticatedUser {
+            claims: SupabaseClaims {
+                phone: None,
+                ..user_with_phone.claims
+            },
+            ..user_with_phone
+        };
+        assert!(matches!(
+            require_verified_phone(&user_without_phone, "9876543210"),
+            Err(AppError::Forbidden(_))
+        ));
+    }
+
+    #[test]
+    fn rate_limiter_enforces_window_and_resets_after_expiry() {
+        let store = Mutex::new(HashMap::new());
+        let start = Instant::now();
+        let window = Duration::from_secs(60);
+
+        assert!(check_rate_limit_in(&store, "ip:1.2.3.4", 2, window, start).is_ok());
+        assert!(check_rate_limit_in(&store, "ip:1.2.3.4", 2, window, start).is_ok());
+        assert!(matches!(
+            check_rate_limit_in(&store, "ip:1.2.3.4", 2, window, start),
+            Err(AppError::TooManyRequests(_))
+        ));
+        // Different key is unaffected
+        assert!(check_rate_limit_in(&store, "ip:5.6.7.8", 2, window, start).is_ok());
+        // After window expires, counter resets
+        let after_window = start + Duration::from_secs(61);
+        assert!(check_rate_limit_in(&store, "ip:1.2.3.4", 2, window, after_window).is_ok());
+    }
+
+    #[tokio::test]
+    async fn public_customer_endpoints_reject_unauthenticated_and_mismatched_phone() {
+        let state = test_state();
+        let rid = Uuid::new_v4();
+        let other_token = sign_diner_token(&state.config.supabase_jwt_secret, Some("+919999900000"));
+
+        for path in [
+            format!("/public/customer-lookup?rid={rid}&phone=9876543210"),
+            format!("/public/customer/loyalty?rid={rid}&phone=9876543210"),
+            format!("/public/coupons?rid={rid}&phone=9876543210"),
+        ] {
+            let app = create_router(state.clone());
+            let unauth = app
+                .oneshot(Request::builder().uri(&path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+            let app = create_router(state.clone());
+            let wrong_phone = app
+                .oneshot(
+                    Request::builder()
+                        .uri(&path)
+                        .header("authorization", format!("Bearer {other_token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(wrong_phone.status(), StatusCode::FORBIDDEN);
+        }
+
+        let profile_body = serde_json::json!({
+            "restaurant_id": rid,
+            "phone": "9876543210",
+            "name": "Test Guest"
+        })
+        .to_string();
+        let app = create_router(state.clone());
+        let unauth_profile = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/public/customer/profile")
+                    .header("content-type", "application/json")
+                    .body(Body::from(profile_body.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_profile.status(), StatusCode::UNAUTHORIZED);
+
+        let app = create_router(state);
+        let wrong_profile = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/public/customer/profile")
+                    .header("content-type", "application/json")
+                    .header("authorization", format!("Bearer {other_token}"))
+                    .body(Body::from(profile_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wrong_profile.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn public_reservation_submission_enforces_rate_limit() {
+        let state = test_state();
+        let rid = Uuid::new_v4();
+        let payload = serde_json::json!({
+            "restaurant_id": rid,
+            "customer_name": "Rate Test",
+            "customer_phone": "9811122233",
+            "guest_count": 2,
+            "reservation_time": "2020-01-01T12:00:00Z"
+        })
+        .to_string();
+
+        for attempt in 0..3 {
+            let app = create_router(state.clone());
+            let res = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/public/reservations")
+                        .header("content-type", "application/json")
+                        .header("x-forwarded-for", "203.0.113.42")
+                        .body(Body::from(payload.clone()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::BAD_REQUEST,
+                "attempt {attempt} should pass rate limit and fail on past timestamp"
+            );
+        }
+
+        let app = create_router(state);
+        let throttled = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/public/reservations")
+                    .header("content-type", "application/json")
+                    .header("x-forwarded-for", "203.0.113.42")
+                    .body(Body::from(payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[test]
+    fn normalize_public_phone_and_idempotency_alias_and_operating_hours() {
+        assert_eq!(
+            normalize_public_phone("+91 98765-43210").unwrap(),
+            ("9876543210".into(), "+919876543210".into())
+        );
+        assert_eq!(
+            normalize_public_phone("09876543210").unwrap(),
+            ("9876543210".into(), "+919876543210".into())
+        );
+        assert!(normalize_public_phone("12345").is_err());
+
+        let key = Uuid::new_v4();
+        let json_payload = serde_json::json!({
+            "idempotency_key": key,
+            "restaurant_id": Uuid::new_v4(),
+            "customer_name": "Guest",
+            "customer_phone": "+91 98765-43210",
+            "items": []
+        });
+        let parsed: PublicCreateOrderRequest = serde_json::from_value(json_payload).unwrap();
+        assert_eq!(parsed.request_id, Some(key));
+
+        // 13:30 UTC = 19:00 IST (within 08:00 - 23:00)
+        let ok_time = chrono::DateTime::parse_from_rfc3339("2026-12-22T13:30:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert!(check_operating_hours_window(ok_time, Some("Asia/Kolkata"), 8, 0, 23, 0).is_ok());
+
+        // 20:00 UTC = 01:30 IST (outside 08:00 - 23:00)
+        let closed_time = chrono::DateTime::parse_from_rfc3339("2026-12-22T20:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert!(check_operating_hours_window(closed_time, Some("Asia/Kolkata"), 8, 0, 23, 0).is_err());
+    }
 }

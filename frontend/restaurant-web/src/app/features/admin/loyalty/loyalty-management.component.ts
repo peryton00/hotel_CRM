@@ -268,9 +268,11 @@ import { EmptyStateComponent } from '../../../shared/components/empty-state/empt
               <tr>
                 <th>Customer Phone</th>
                 <th>Guest Name</th>
-                <th>Dining Visits</th>
+                <th>Lifetime Visits</th>
                 <th>Milestone Tier</th>
-                <th>Next Milestone Progress</th>
+                <th>Reward Cycle (X / 7)</th>
+                <th>Loyalty Points</th>
+                <th>Coupon Wallet</th>
                 <th>Lifetime Spend</th>
                 <th>Last Visit</th>
               </tr>
@@ -321,21 +323,34 @@ import { EmptyStateComponent } from '../../../shared/components/empty-state/empt
                         <div class="progress-bar-bg">
                           <div
                             class="progress-bar-fill"
-                            [style.width.%]="getNextTierInfo(cust).progressPercent"
-                            [class.fill-gold]="
-                              cust.loyaltyTier === 'GOLD' || cust.loyaltyTier === 'PLATINUM'
-                            "
+                            [style.width.%]="getRewardCycleInfo(cust).progressPercent"
+                            [class.fill-gold]="getRewardCycleInfo(cust).visitsAway === 0"
                           ></div>
                         </div>
                         <span class="progress-label">
-                          @if (getNextTierInfo(cust).neededVisits > 0) {
-                            {{ getNextTierInfo(cust).neededVisits }} more for
-                            {{ getNextTierInfo(cust).nextTier }}
+                          <strong>{{ getRewardCycleInfo(cust).cycleVisits }} / {{ getRewardCycleInfo(cust).target }}</strong>
+                          @if (getRewardCycleInfo(cust).visitsAway === 0) {
+                            • Reward unlocked!
                           } @else {
-                            VIP Max Tier Reached
+                            • next reward {{ getRewardCycleInfo(cust).visitsAway }}
+                            {{ getRewardCycleInfo(cust).visitsAway === 1 ? 'visit' : 'visits' }} away
                           }
                         </span>
                       </div>
+                    </td>
+                    <td>
+                      <strong>{{ cust.loyaltyPoints || 0 }} pts</strong>
+                    </td>
+                    <td>
+                      @if (getWalletCoupons(cust.id).length > 0) {
+                        <div style="display: flex; flex-wrap: wrap; gap: 4px;">
+                          @for (code of getWalletCoupons(cust.id); track code) {
+                            <span class="badge badge-gold">{{ code }}</span>
+                          }
+                        </div>
+                      } @else {
+                        <span class="text-sm text-muted">0 active</span>
+                      }
                     </td>
                     <td>
                       <strong>{{ cust.totalSpend || 0 | currencyInr }}</strong>
@@ -1215,6 +1230,33 @@ export class LoyaltyManagementComponent {
 
     return list;
   });
+
+  getRewardCycleInfo(cust: Customer): {
+    cycleVisits: number;
+    target: number;
+    visitsAway: number;
+    progressPercent: number;
+  } {
+    const target = Math.max(1, this.milestoneReward().targetVisits || 7);
+    const visits = Math.max(0, cust.visitCount || 0);
+    const cycleVisits = visits === 0 ? 0 : visits % target === 0 ? target : visits % target;
+    const visitsAway = visits === 0 ? target : visits % target === 0 ? 0 : target - (visits % target);
+    const progressPercent = Math.min(100, Math.round((cycleVisits / target) * 100));
+    return { cycleVisits, target, visitsAway, progressPercent };
+  }
+
+  getWalletCoupons(customerId: string): string[] {
+    const activeIds = new Set(
+      this.dataService
+        .couponAssignments()
+        .filter((a) => a.customerId === customerId && a.status === 'ACTIVE' && a.redemptionsUsed < a.maxRedemptions)
+        .map((a) => a.couponId),
+    );
+    return this.dataService
+      .coupons()
+      .filter((c) => activeIds.has(c.id))
+      .map((c) => c.code);
+  }
 
   getNextTierInfo(cust: Customer): {
     nextTier: string;

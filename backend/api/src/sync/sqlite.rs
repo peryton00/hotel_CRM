@@ -185,9 +185,17 @@ async fn flush(
     pool: &SqlitePool,
     client: &DeviceClient,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let rows=sqlx::query("SELECT event_id,aggregate_id,event_type,idempotency_key,payload FROM sync_outbox WHERE status='PENDING' ORDER BY rowid LIMIT 50").fetch_all(pool).await?;
+    let rows = sqlx::query(
+        "SELECT event_id,aggregate_id,event_type,idempotency_key,payload,retry_count \
+         FROM sync_outbox \
+         WHERE status='PENDING' AND (next_retry_at IS NULL OR next_retry_at <= datetime('now')) \
+         ORDER BY rowid LIMIT 50",
+    )
+    .fetch_all(pool)
+    .await?;
     for row in rows {
         let id: String = row.try_get("event_id")?;
+        let retry_count: i64 = row.try_get("retry_count")?;
         let event = OutboxRow {
             event_id: Uuid::parse_str(&id)?,
             aggregate_id: Uuid::parse_str(row.try_get("aggregate_id")?)?,
@@ -196,16 +204,36 @@ async fn flush(
             payload: serde_json::from_str(row.try_get("payload")?)?,
         };
         if let Err(error) = client.post::<()>(&SyncRequest::Event { event }).await {
-            sqlx::query(
-                "UPDATE sync_outbox SET retry_count=retry_count+1,last_error=? WHERE event_id=?",
-            )
-            .bind(error.to_string())
-            .bind(id)
-            .execute(pool)
-            .await?;
+            let next_retry = retry_count + 1;
+            if next_retry >= super::MAX_OUTBOX_RETRIES {
+                sqlx::query(
+                    "UPDATE sync_outbox SET status='FAILED',retry_count=?,next_retry_at=NULL,last_error=? WHERE event_id=?",
+                )
+                .bind(next_retry)
+                .bind(error.to_string())
+                .bind(&id)
+                .execute(pool)
+                .await?;
+            } else {
+                let delay = super::backoff_seconds(next_retry);
+                sqlx::query(
+                    "UPDATE sync_outbox SET retry_count=?,next_retry_at=datetime('now','+' || ? || ' seconds'),last_error=? WHERE event_id=?",
+                )
+                .bind(next_retry)
+                .bind(delay)
+                .bind(error.to_string())
+                .bind(&id)
+                .execute(pool)
+                .await?;
+            }
             return Err(error.into());
         }
-        sqlx::query("UPDATE sync_outbox SET status='SYNCED',synced_at=datetime('now'),last_error=NULL WHERE event_id=?").bind(id).execute(pool).await?;
+        sqlx::query(
+            "UPDATE sync_outbox SET status='SYNCED',synced_at=datetime('now'),next_retry_at=NULL,last_error=NULL WHERE event_id=?",
+        )
+        .bind(id)
+        .execute(pool)
+        .await?;
     }
     Ok(())
 }
@@ -235,38 +263,68 @@ async fn cycle(
     let items = rows(&mut tx, "SELECT * FROM menu_items ORDER BY id").await?;
     let tables = rows(&mut tx, "SELECT * FROM tables ORDER BY id").await?;
     tx.commit().await?;
-    let state = serde_json::json!([restaurant, categories, items, tables]);
-    if last
-        .as_ref()
-        .is_none_or(|old| old.as_array().unwrap()[..3] != state.as_array().unwrap()[..3])
-    {
+    let catalog_hash = super::fnv1a64(&serde_json::to_vec(&serde_json::json!([
+        &restaurant,
+        &categories,
+        &items
+    ]))?);
+    let prev_catalog: Option<String> =
+        sqlx::query_scalar("SELECT details FROM sync_checkpoints WHERE id='catalog_hash'")
+            .fetch_optional(pool)
+            .await?
+            .flatten();
+    if prev_catalog.as_deref() != Some(catalog_hash.as_str()) {
         client
             .post::<()>(&SyncRequest::Catalog {
                 id,
-                restaurant,
-                categories: categories.into(),
-                items: items.into(),
+                restaurant: restaurant.clone(),
+                categories: categories.clone().into(),
+                items: items.clone().into(),
             })
             .await?;
+        sqlx::query(
+            "INSERT INTO sync_checkpoints(id,last_synced_timestamp,status,details) \
+             VALUES('catalog_hash',datetime('now'),'IDLE',?) \
+             ON CONFLICT(id) DO UPDATE SET last_synced_timestamp=excluded.last_synced_timestamp,details=excluded.details",
+        )
+        .bind(&catalog_hash)
+        .execute(pool)
+        .await?;
     }
-    if last.as_ref() != Some(&state) {
-        for table in tables {
-            if last
-                .as_ref()
-                .and_then(|old| old[3].as_array())
-                .is_some_and(|previous| previous.contains(&table))
-            {
-                continue;
-            }
+    let prev_tables_raw: Option<String> =
+        sqlx::query_scalar("SELECT details FROM sync_checkpoints WHERE id='tables_hash'")
+            .fetch_optional(pool)
+            .await?
+            .flatten();
+    let prev_tables: std::collections::HashMap<String, String> = prev_tables_raw
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_default();
+    let mut next_tables = std::collections::HashMap::with_capacity(tables.len());
+    for table in &tables {
+        let tid = table["id"].as_str().ok_or("Invalid table ID")?;
+        let thash = super::fnv1a64(&serde_json::to_vec(table)?);
+        if prev_tables.get(tid) != Some(&thash) {
             client
                 .post::<()>(&SyncRequest::Table {
-                    id: Uuid::parse_str(table["id"].as_str().ok_or("Invalid table ID")?)?,
-                    table: Some(table),
+                    id: Uuid::parse_str(tid)?,
+                    table: Some(table.clone()),
                 })
                 .await?;
         }
-        *last = Some(state);
+        next_tables.insert(tid.to_string(), thash);
     }
+    if next_tables != prev_tables {
+        sqlx::query(
+            "INSERT INTO sync_checkpoints(id,last_synced_timestamp,status,details) \
+             VALUES('tables_hash',datetime('now'),'IDLE',?) \
+             ON CONFLICT(id) DO UPDATE SET last_synced_timestamp=excluded.last_synced_timestamp,details=excluded.details",
+        )
+        .bind(serde_json::to_string(&next_tables)?)
+        .execute(pool)
+        .await?;
+    }
+    *last = Some(serde_json::json!([restaurant, categories, items, tables]));
     flush(pool, client).await?;
     let tickets: Vec<crate::models::order::OrderWithItems> =
         client.post(&SyncRequest::Pending).await?;
@@ -405,6 +463,151 @@ mod tests {
         .unwrap();
         assert_eq!(entries, 1);
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn outbox_backoff_and_failed_transition() -> SyncResult<()> {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await?;
+        sqlx::migrate!("./migrations_sqlite").run(&pool).await?;
+        let event_id = Uuid::new_v4().to_string();
+        let agg_id = Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO sync_outbox(event_id,aggregate_type,aggregate_id,event_type,payload,idempotency_key) \
+             VALUES(?,'order',?,'ORDER_CREATED','{}',?)",
+        )
+        .bind(&event_id)
+        .bind(&agg_id)
+        .bind(&event_id)
+        .execute(&pool)
+        .await?;
+
+        let gateway = Router::new().route(
+            "/device/sync",
+            post(|| async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let client = DeviceClient::new(
+            &format!("http://{}", listener.local_addr()?),
+            "x".repeat(32),
+        )?;
+        let task = tokio::spawn(async move { axum::serve(listener, gateway).await.unwrap() });
+
+        // First failure sets retry_count=1 and next_retry_at in the future.
+        assert!(flush(&pool, &client).await.is_err());
+        let (status, retries, next_retry): (String, i64, Option<String>) = sqlx::query_as(
+            "SELECT status,retry_count,next_retry_at FROM sync_outbox WHERE event_id=?",
+        )
+        .bind(&event_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(status, "PENDING");
+        assert_eq!(retries, 1);
+        assert!(next_retry.is_some());
+
+        // Immediate second flush skips the event because next_retry_at has not elapsed.
+        flush(&pool, &client).await?;
+        let retries_after: i64 =
+            sqlx::query_scalar("SELECT retry_count FROM sync_outbox WHERE event_id=?")
+                .bind(&event_id)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(retries_after, 1);
+
+        // At max retries (8), a failure transitions the event to terminal FAILED.
+        sqlx::query(
+            "UPDATE sync_outbox SET retry_count=?,next_retry_at=datetime('now','-1 second') WHERE event_id=?",
+        )
+        .bind(super::super::MAX_OUTBOX_RETRIES - 1)
+        .bind(&event_id)
+        .execute(&pool)
+        .await?;
+        assert!(flush(&pool, &client).await.is_err());
+        let (status, retries, next_retry): (String, i64, Option<String>) = sqlx::query_as(
+            "SELECT status,retry_count,next_retry_at FROM sync_outbox WHERE event_id=?",
+        )
+        .bind(&event_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(status, "FAILED");
+        assert_eq!(retries, super::super::MAX_OUTBOX_RETRIES);
+        assert!(next_retry.is_none());
+
+        task.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn catalog_and_tables_checkpoint_skips_unchanged_across_restart() -> SyncResult<()> {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await?;
+        sqlx::migrate!("./migrations_sqlite").run(&pool).await?;
+
+        let catalog_hits = Arc::new(AtomicUsize::new(0));
+        let table_hits = Arc::new(AtomicUsize::new(0));
+        let ch = catalog_hits.clone();
+        let th = table_hits.clone();
+        let gateway = Router::new().route(
+            "/device/sync",
+            post(move |Json(req): Json<Value>| {
+                let ch = ch.clone();
+                let th = th.clone();
+                async move {
+                    match req["action"].as_str() {
+                        Some("catalog") => {
+                            ch.fetch_add(1, Ordering::SeqCst);
+                            Json(Value::Null)
+                        }
+                        Some("table") => {
+                            th.fetch_add(1, Ordering::SeqCst);
+                            Json(Value::Null)
+                        }
+                        Some("pending") => Json(json!([])),
+                        _ => Json(Value::Null),
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let client = DeviceClient::new(
+            &format!("http://{}", listener.local_addr()?),
+            "x".repeat(32),
+        )?;
+        let task = tokio::spawn(async move { axum::serve(listener, gateway).await.unwrap() });
+
+        let mut last = None;
+        cycle(&pool, &client, &mut last).await?;
+        let first_catalog = catalog_hits.load(Ordering::SeqCst);
+        let first_tables = table_hits.load(Ordering::SeqCst);
+        assert_eq!(first_catalog, 1);
+        assert!(first_tables >= 1);
+
+        // Simulate restart (last = None): unchanged catalog & tables must not be re-uploaded.
+        let mut restarted_last = None;
+        cycle(&pool, &client, &mut restarted_last).await?;
+        assert_eq!(catalog_hits.load(Ordering::SeqCst), first_catalog);
+        assert_eq!(table_hits.load(Ordering::SeqCst), first_tables);
+
+        // Modify a single table and verify only that table is uploaded on next cycle.
+        sqlx::query("UPDATE tables SET capacity=capacity+1 WHERE id=(SELECT id FROM tables ORDER BY id LIMIT 1)")
+            .execute(&pool)
+            .await?;
+        let mut third_last = None;
+        cycle(&pool, &client, &mut third_last).await?;
+        assert_eq!(catalog_hits.load(Ordering::SeqCst), first_catalog);
+        assert_eq!(table_hits.load(Ordering::SeqCst), first_tables + 1);
+
+        task.abort();
+        Ok(())
     }
 }
 #[cfg(test)]

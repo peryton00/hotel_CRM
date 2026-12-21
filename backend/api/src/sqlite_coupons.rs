@@ -130,8 +130,25 @@ pub(super) async fn quote(
             .chars()
             .filter(char::is_ascii_digit)
             .collect();
-        let remaining: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM reward_wallet w JOIN customer_phone_lookup u ON u.id=w.customer_id WHERE w.coupon_id=?1 AND w.status='ACTIVE' AND (u.digits=?2 OR u.digits='91'||?2 OR ?2='91'||u.digits) AND w.max_redemptions>(SELECT count(*) FROM coupon_redemptions r WHERE r.coupon_id=w.coupon_id AND r.order_id IS NOT ?3 AND substr(r.customer_phone,-10)=substr(u.digits,-10)))")
-            .bind(coupon).bind(digits).bind(order).fetch_one(&mut *db).await?;
+        let remaining: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM reward_wallet w
+                JOIN customer_phone_lookup u ON u.id=w.customer_id
+                WHERE w.coupon_id=?1 AND w.status='ACTIVE'
+                  AND (u.digits=?2 OR u.digits='91'||?2 OR ?2='91'||u.digits OR substr(u.digits,-10)=substr(?2,-10))
+                  AND w.max_redemptions > (
+                      SELECT count(*) FROM coupon_redemptions r
+                      WHERE r.coupon_id=w.coupon_id
+                        AND r.order_id IS NOT ?3
+                        AND substr(replace(replace(replace(replace(replace(trim(r.customer_phone),' ',''),'-',''),'+',''),'(',''),')',''),-10)=substr(u.digits,-10)
+                  )
+            )",
+        )
+        .bind(coupon)
+        .bind(digits)
+        .bind(order)
+        .fetch_one(&mut *db)
+        .await?;
         if !remaining {
             return Err(bad("No available coupon for this customer"));
         }
@@ -139,7 +156,24 @@ pub(super) async fn quote(
         let customer = phone
             .filter(|p| !p.trim().is_empty())
             .ok_or_else(|| bad("Customer phone required for this coupon"))?;
-        let used:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coupon_redemptions WHERE coupon_id=? AND customer_phone=? AND order_id IS NOT ?)").bind(c["id"].as_str()).bind(customer).bind(order).fetch_one(db).await?;
+        let normalized = super::guest_records::normalize_phone(customer)
+            .unwrap_or_else(|| customer.chars().filter(char::is_ascii_digit).collect());
+        let used: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM coupon_redemptions
+                WHERE coupon_id=?1
+                  AND order_id IS NOT ?3
+                  AND (
+                      replace(replace(replace(replace(replace(trim(customer_phone),' ',''),'-',''),'+',''),'(',''),')','')=?2
+                      OR (length(?2)>=10 AND substr(replace(replace(replace(replace(replace(trim(customer_phone),' ',''),'-',''),'+',''),'(',''),')',''),-10)=substr(?2,-10))
+                  )
+            )",
+        )
+        .bind(c["id"].as_str())
+        .bind(normalized)
+        .bind(order)
+        .fetch_one(db)
+        .await?;
         if used {
             return Err(bad("Coupon already used by this customer"));
         }
@@ -166,7 +200,10 @@ pub(super) async fn save(
     phone: Option<&str>,
     amount: i64,
 ) -> Result<Value, AppError> {
-    let row=sqlx::query("INSERT INTO coupon_redemptions(id,coupon_id,order_id,customer_phone,discount_applied_paise) VALUES(?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET coupon_id=excluded.coupon_id,customer_phone=excluded.customer_phone,discount_applied_paise=excluded.discount_applied_paise RETURNING *").bind(Uuid::new_v4().to_string()).bind(c["id"].as_str()).bind(id).bind(phone).bind(amount).fetch_one(db).await?;
+    let normalized_phone = phone.map(|p| {
+        super::guest_records::normalize_phone(p).unwrap_or_else(|| p.trim().to_owned())
+    });
+    let row=sqlx::query("INSERT INTO coupon_redemptions(id,coupon_id,order_id,customer_phone,discount_applied_paise) VALUES(?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET coupon_id=excluded.coupon_id,customer_phone=excluded.customer_phone,discount_applied_paise=excluded.discount_applied_paise RETURNING *").bind(Uuid::new_v4().to_string()).bind(c["id"].as_str()).bind(id).bind(normalized_phone).bind(amount).fetch_one(db).await?;
     record(row)
 }
 async fn validate(

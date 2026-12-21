@@ -1,4 +1,5 @@
 const http = require('http');
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const {
@@ -104,25 +105,38 @@ const server = http.createServer(async (req, res) => {
   }
 
   const url = new URL(req.url, 'http://127.0.0.1');
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith('Bearer ') || auth.length < 16) {
-    res.writeHead(401).end();
-    return;
-  }
-  try {
-    const session = await fetch('http://127.0.0.1:3000/api/v1/auth/me', {
-      headers: { Authorization: auth }, signal: AbortSignal.timeout(3000), redirect: 'error',
-    });
-    if (!session.ok) { res.writeHead(401).end(); return; }
-    const role = String((await session.json()).data?.role || '').toUpperCase();
-    if (url.pathname === '/logout' && role !== 'ADMIN') { res.writeHead(403).end(); return; }
-    if (url.pathname === '/status' && role !== 'ADMIN') {
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status: connectionStatus, qr: null, phone: null, name: null }));
+  const bridgeSecret = process.env.WHATSAPP_BRIDGE_SECRET;
+  const reqSecret = req.headers['x-bridge-secret'];
+  const isInternalSend =
+    req.method === 'POST' &&
+    url.pathname === '/send' &&
+    typeof bridgeSecret === 'string' &&
+    bridgeSecret.length >= 16 &&
+    typeof reqSecret === 'string' &&
+    reqSecret.length === bridgeSecret.length &&
+    crypto.timingSafeEqual(Buffer.from(reqSecret), Buffer.from(bridgeSecret));
+
+  if (!isInternalSend) {
+    const auth = req.headers.authorization;
+    if (!auth?.startsWith('Bearer ') || auth.length < 16) {
+      res.writeHead(401).end();
       return;
     }
-  } catch {
-    res.writeHead(503).end();
-    return;
+    try {
+      const session = await fetch('http://127.0.0.1:3000/api/v1/auth/me', {
+        headers: { Authorization: auth }, signal: AbortSignal.timeout(3000), redirect: 'error',
+      });
+      if (!session.ok) { res.writeHead(401).end(); return; }
+      const role = String((await session.json()).data?.role || '').toUpperCase();
+      if (url.pathname === '/logout' && role !== 'ADMIN') { res.writeHead(403).end(); return; }
+      if (url.pathname === '/status' && role !== 'ADMIN') {
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status: connectionStatus, qr: null, phone: null, name: null }));
+        return;
+      }
+    } catch {
+      res.writeHead(503).end();
+      return;
+    }
   }
 
   // 1. GET /status — Returns connection state & active QR code

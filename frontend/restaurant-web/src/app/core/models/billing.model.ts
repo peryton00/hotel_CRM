@@ -59,7 +59,7 @@ export interface SplitBill {
   customerName?: string;
   splitIndex: number;
   splitTotalCount: number;
-  splitType: 'EQUAL' | 'ITEM_BASED';
+  splitType: 'EQUAL' | 'ITEM_BASED' | 'CUSTOM';
   allocatedItems?: SplitBillItemAllocation[];
   subtotal: number;
   discountAmount: number;

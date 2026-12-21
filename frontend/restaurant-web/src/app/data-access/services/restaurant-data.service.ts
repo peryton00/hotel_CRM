@@ -1,8 +1,8 @@
 import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.service';
 import { groupOrdersIntoSessions } from '../../core/models/order-session';
 import { Injectable, signal, computed, inject, effect } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable, firstValueFrom, of, catchError, map, tap } from 'rxjs';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { Observable, firstValueFrom, of, catchError, map, tap, timeout } from 'rxjs';
 import { ApiClientService } from '../api/api-client.service';
 import { Restaurant } from '../../core/models/restaurant.model';
 import { Customer } from '../../core/models/customer.model';
@@ -41,7 +41,21 @@ import {
   StockReservation,
   MenuStockStatus,
   StockAvailabilityCheck,
+  convertUnit,
+  roundStock,
 } from '../../core/models/inventory.model';
+
+export interface IngredientPriceHistoryEntry {
+  id: string;
+  ingredientId: string;
+  pricePerUnit: number;
+  previousPricePerUnit?: number | null;
+  unit: string;
+  source: string;
+  note?: string;
+  recordedBy?: string;
+  recordedAt: string;
+}
 
 import { MockDataService } from '../mock/mock-data.service';
 import { AdminAuthService } from '../../core/services/admin-auth.service';
@@ -49,6 +63,24 @@ import { ToastService } from '../../core/services/toast.service';
 import { NetworkStatusService } from '../../core/services/network-status.service';
 import { SoundService } from '../../core/services/sound.service';
 import { environment } from '../../../environments/environment';
+
+export type SyncConnectivityState =
+  | 'ONLINE'
+  | 'LOCAL_ONLY'
+  | 'SYNCING'
+  | 'SYNC_DELAYED'
+  | 'BACKEND_UNAVAILABLE';
+
+export interface BackendSyncStatus {
+  configured: boolean;
+  backendReachable: boolean;
+  connected: boolean;
+  syncing: boolean;
+  pending: number;
+  failed: number;
+  lastSuccess: string | null;
+  oldestPending: string | null;
+}
 
 export interface OfflineSyncAction {
   id: string;
@@ -139,6 +171,158 @@ export class RestaurantDataService {
     this.readLocal<OfflineSyncAction[]>('hotel_crm_offline_outbox', []),
   );
   readonly isSyncingOffline = signal<boolean>(false);
+  readonly backendSyncStatus = signal<BackendSyncStatus | null>(null);
+  readonly isRetryingSync = signal<boolean>(false);
+  private syncStatusPollId: ReturnType<typeof setInterval> | null = null;
+
+  readonly syncConnectivityState = computed<SyncConnectivityState>(() => {
+    const status = this.backendSyncStatus();
+    if (!this.isOnline() || (status !== null && !status.backendReachable)) {
+      return 'BACKEND_UNAVAILABLE';
+    }
+    if (!status) {
+      if (this.isSyncingOffline()) return 'SYNCING';
+      if (this.network && !this.network.networkConnected()) return 'LOCAL_ONLY';
+      return 'ONLINE';
+    }
+    const stalePending =
+      status.pending > 0 &&
+      !!status.oldestPending &&
+      Date.now() - new Date(status.oldestPending).getTime() > 120_000;
+    if (status.failed > 0 || stalePending) {
+      return 'SYNC_DELAYED';
+    }
+    if (this.isSyncingOffline() || status.syncing || (status.connected && status.pending > 0)) {
+      return 'SYNCING';
+    }
+    if (!status.configured || !status.connected) {
+      return 'LOCAL_ONLY';
+    }
+    return 'ONLINE';
+  });
+
+  private getSyncAuthHeaders(): HttpHeaders {
+    let headers = new HttpHeaders({
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    });
+    if (typeof localStorage !== 'undefined') {
+      const token =
+        localStorage.getItem('sb-access-token') || localStorage.getItem('supabase_auth_token');
+      if (token && token !== 'undefined' && token !== 'null') {
+        headers = headers.set('Authorization', `Bearer ${token}`);
+      }
+      const rid =
+        localStorage.getItem('active_restaurant_id') || '00000000-0000-0000-0000-000000000001';
+      headers = headers.set('x-restaurant-id', rid);
+    }
+    if (!environment.production) {
+      headers = headers
+        .set('x-dev-user-id', '00000000-0000-0000-0000-000000000002')
+        .set('x-dev-role', 'admin');
+    }
+    return headers;
+  }
+
+  async refreshSyncStatus(): Promise<void> {
+    if (typeof window === 'undefined') return;
+    const hasAuth =
+      !!this.adminAuth.currentUser() ||
+      !!localStorage.getItem('sb-access-token') ||
+      !!localStorage.getItem('supabase_auth_token') ||
+      !environment.production;
+    if (!hasAuth) return;
+
+    try {
+      const res = await firstValueFrom(
+        this.http
+          .get<{
+            configured?: boolean;
+            sync?: {
+              last_success?: string | null;
+              pending?: number;
+              failed?: number;
+              syncing?: boolean;
+              connected?: boolean | number;
+              online?: boolean;
+              oldest_pending?: string | null;
+            };
+          }>(`${environment.apiBaseUrl}/sync/status`, {
+            headers: this.getSyncAuthHeaders(),
+          })
+          .pipe(timeout(5000)),
+      );
+      const sync = res?.sync;
+      const connected = Boolean(sync?.online || sync?.connected === true || sync?.connected === 1);
+      this.backendSyncStatus.set({
+        configured: Boolean(res?.configured),
+        backendReachable: true,
+        connected,
+        syncing: Boolean(sync?.syncing),
+        pending: Number(sync?.pending ?? 0),
+        failed: Number(sync?.failed ?? 0),
+        lastSuccess: sync?.last_success ?? null,
+        oldestPending: sync?.oldest_pending ?? null,
+      });
+      this.network?.setOnline();
+    } catch (err: any) {
+      const httpStatus = err?.status;
+      if (httpStatus === 401 || httpStatus === 403) {
+        return;
+      }
+      this.backendSyncStatus.update((prev) => ({
+        configured: prev?.configured ?? false,
+        backendReachable: false,
+        connected: false,
+        syncing: false,
+        pending: prev?.pending ?? 0,
+        failed: prev?.failed ?? 0,
+        lastSuccess: prev?.lastSuccess ?? null,
+        oldestPending: prev?.oldestPending ?? null,
+      }));
+      this.network?.reportConnectionError();
+    }
+  }
+
+  async retryFailedSync(): Promise<boolean> {
+    if (this.isRetryingSync()) return false;
+    this.isRetryingSync.set(true);
+    try {
+      await firstValueFrom(
+        this.http
+          .post(
+            `${environment.apiBaseUrl}/sync/retry`,
+            {},
+            { headers: this.getSyncAuthHeaders() },
+          )
+          .pipe(timeout(8000)),
+      );
+      if (this.offlineOutbox().length > 0 && this.isOnline()) {
+        this.flushOfflineQueue();
+      }
+      await this.refreshSyncStatus();
+      this.toastService.success('Sync retry triggered for delayed records.', 'Sync Retry');
+      return true;
+    } catch (err: any) {
+      const msg =
+        err?.error?.error?.message ||
+        err?.error?.message ||
+        'Could not trigger sync retry. Check backend connection.';
+      this.toastService.error(msg, 'Sync Retry Failed');
+      await this.refreshSyncStatus();
+      return false;
+    } finally {
+      this.isRetryingSync.set(false);
+    }
+  }
+
+  private startSyncStatusPolling(): void {
+    if (typeof window === 'undefined' || this.syncStatusPollId !== null) return;
+    void this.refreshSyncStatus();
+    this.syncStatusPollId = setInterval(() => {
+      void this.refreshSyncStatus();
+    }, 10000);
+  }
 
   readLocal<T>(key: string, defaultValue: T): T {
     if (typeof localStorage === 'undefined') return defaultValue;
@@ -383,13 +567,11 @@ export class RestaurantDataService {
       if (cachedReservations.length > 0 && this.reservations().length === 0) {
         this.reservations.set(cachedReservations);
       }
-      const cachedIngredients = this.readLocal<Ingredient[]>('ingredients', []);
-      if (cachedIngredients.length > 0 && this.ingredients().length === 0) {
-        this.ingredients.set(cachedIngredients);
-      }
-      const cachedRecipes = this.readLocal<Recipe[]>('recipes', []);
-      if (cachedRecipes.length > 0 && this.recipes().length === 0) {
-        this.recipes.set(cachedRecipes);
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.removeItem('ingredients');
+          localStorage.removeItem('recipes');
+        } catch {}
       }
       const cachedSplitBills = this.readLocal<SplitBill[]>('split_bills', []);
       if (cachedSplitBills.length > 0 && this.splitBills().length === 0) {
@@ -397,6 +579,7 @@ export class RestaurantDataService {
       }
 
       this.loadAuthoritativeData();
+      this.startSyncStatusPolling();
 
       // Whenever isOnline transitions to true, flush queued offline operations and reload authoritative data
       let wasOnline = this.isOnline();
@@ -404,6 +587,7 @@ export class RestaurantDataService {
         const online = this.isOnline();
         if (online && !wasOnline) {
           wasOnline = true;
+          void this.refreshSyncStatus();
           if (this.offlineOutbox().length > 0) {
             this.flushOfflineQueue();
           } else {
@@ -420,6 +604,7 @@ export class RestaurantDataService {
       this.adminAuth.authEvent$.subscribe((evt) => {
         if (evt.type === 'LOGIN' && evt.user) {
           this.connectOrderWebSocket();
+          void this.refreshSyncStatus();
           this.recordAuditLog({
             actorRole: (evt.user.role as any) || 'STAFF',
             actorId: evt.user.id,
@@ -874,7 +1059,6 @@ export class RestaurantDataService {
           updatedAt: item.updated_at || now,
         }));
         this.ingredients.set(mapped);
-        this.saveLocal('ingredients', mapped);
         this.finishInitialRequest();
       },
       error: () => {
@@ -906,6 +1090,7 @@ export class RestaurantDataService {
         this.stockMovements.set(mapped);
         this.isInventoryLoading.set(false);
         this.inventoryLoaded.set(true);
+        this.loadRecipes();
         this.finishInitialRequest();
       },
       error: () => {
@@ -1022,9 +1207,9 @@ export class RestaurantDataService {
           updatedAt: item.updated_at || now,
         }));
         this.ingredients.set(mapped);
-        this.saveLocal('ingredients', mapped);
         this.isInventoryLoading.set(false);
         this.inventoryLoaded.set(true);
+        this.loadRecipes();
       },
       error: () => {
         this.isInventoryLoading.set(false);
@@ -1123,7 +1308,6 @@ export class RestaurantDataService {
           items: OrderItem[];
           customerName?: string;
           customerPhone?: string;
-          tableId?: string;
           notes?: string;
         },
   ): { success: boolean; error?: string; order?: Order } {
@@ -1163,7 +1347,6 @@ export class RestaurantDataService {
       customerName: (!Array.isArray(reqOrItems) && reqOrItems.customerName) || order.customerName,
       customerPhone:
         (!Array.isArray(reqOrItems) && reqOrItems.customerPhone) || order.customerPhone,
-      tableId: (!Array.isArray(reqOrItems) && reqOrItems.tableId) || order.tableId,
       notes:
         !Array.isArray(reqOrItems) && reqOrItems.notes !== undefined
           ? reqOrItems.notes
@@ -1192,7 +1375,6 @@ export class RestaurantDataService {
       })),
       customer_name: updatedOrder.customerName,
       customer_phone: updatedOrder.customerPhone,
-      table_id: this.isValidUuid(updatedOrder.tableId) ? updatedOrder.tableId : undefined,
       notes: updatedOrder.notes,
     };
 
@@ -1447,24 +1629,6 @@ export class RestaurantDataService {
           ? Math.round(Number(base.totalAmount) * 100)
           : subtotalPaise + taxPaise;
 
-    const orderCgstRate =
-      base.cgst_rate !== undefined && base.cgst_rate !== null
-        ? Number(base.cgst_rate)
-        : subtotalPaise > 0 && taxPaise > 0
-          ? Math.round((taxPaise / subtotalPaise) * 50.0 * 10) / 10
-          : 2.5;
-    const orderSgstRate =
-      base.sgst_rate !== undefined && base.sgst_rate !== null
-        ? Number(base.sgst_rate)
-        : subtotalPaise > 0 && taxPaise > 0
-          ? Math.round((taxPaise / subtotalPaise) * 50.0 * 10) / 10
-          : 2.5;
-    const totalTax = taxPaise / 100;
-    const rateSum = orderCgstRate + orderSgstRate;
-    const calculatedCgst =
-      rateSum > 0 ? Math.round(totalTax * (orderCgstRate / rateSum) * 100) / 100 : totalTax / 2;
-    const calculatedSgst = Math.round((totalTax - calculatedCgst) * 100) / 100;
-
     const discountPaise =
       base.discount_paise !== undefined && base.discount_paise !== null
         ? Number(base.discount_paise)
@@ -1472,6 +1636,25 @@ export class RestaurantDataService {
           ? Math.round(Number(base.discountAmount) * 100)
           : 0;
     const discountAmount = discountPaise / 100;
+
+    const taxablePaise = subtotalPaise - discountPaise;
+    const orderCgstRate =
+      base.cgst_rate !== undefined && base.cgst_rate !== null
+        ? Number(base.cgst_rate)
+        : taxablePaise > 0
+          ? Math.round((taxPaise / taxablePaise) * 50.0 * 10) / 10
+          : 2.5;
+    const orderSgstRate =
+      base.sgst_rate !== undefined && base.sgst_rate !== null
+        ? Number(base.sgst_rate)
+        : taxablePaise > 0
+          ? Math.round((taxPaise / taxablePaise) * 50.0 * 10) / 10
+          : 2.5;
+    const totalTax = taxPaise / 100;
+    const rateSum = orderCgstRate + orderSgstRate;
+    const calculatedCgst =
+      rateSum > 0 ? Math.round(totalTax * (orderCgstRate / rateSum) * 100) / 100 : totalTax / 2;
+    const calculatedSgst = Math.round((totalTax - calculatedCgst) * 100) / 100;
 
     return {
       id: base.id,
@@ -1586,7 +1769,8 @@ export class RestaurantDataService {
       })
       .subscribe({
         next: () => {
-          // Confirmed by backend
+          // Read the session ID assigned by the POS, including for a newly opened table.
+          this.refreshTables();
         },
         error: (err) => {
           if (this.isConnectionOffline(err)) {
@@ -3190,6 +3374,61 @@ export class RestaurantDataService {
     return true;
   }
 
+  async settleSession(
+    allocations: { round: Order; discount: number; total: number }[],
+    method: 'CASH' | 'CARD' | 'UPI',
+    couponCode: string,
+  ): Promise<{ success: boolean; error?: string }> {
+    const sessionId = allocations[0]?.round.seatingSessionId;
+    if (!sessionId || allocations.some((a) => a.round.seatingSessionId !== sessionId)) {
+      return { success: false, error: 'Reopen the dining session before collecting payment.' };
+    }
+    const discount = allocations.reduce((sum, a) => sum + Math.round(a.discount * 100), 0);
+    const existing = allocations.reduce(
+      (sum, a) => sum + Math.round((a.round.discountAmount || 0) * 100),
+      0,
+    );
+    const rounds = allocations.map(({ round, total }) => ({
+      order_id: round.id,
+      original_paise: Math.round(round.totalAmount * 100),
+      amount_paise: Math.round(total * 100),
+    }));
+    try {
+      const receipt = await firstValueFrom(
+        this.api.post<{ orders: any[]; total_paise: number }>('/session-settle', {
+          session_id: sessionId,
+          coupon_code: couponCode || undefined,
+          discount_paise: couponCode || discount !== existing ? discount : undefined,
+          payment_method: method.toLowerCase(),
+          rounds,
+        }),
+      );
+      const paid = new Map(receipt.orders.map((row) => [row.id, this.mapApiOrder(row)]));
+      if (
+        paid.size !== rounds.length ||
+        rounds.some((r) => paid.get(r.order_id)?.paymentStatus !== 'PAID') ||
+        receipt.total_paise !== rounds.reduce((sum, r) => sum + r.amount_paise, 0)
+      ) {
+        throw new Error('Payment receipt could not be verified. Reopen the session.');
+      }
+      this.orders.update((orders) => orders.map((order) => paid.get(order.id) ?? order));
+      this.saveLocal('orders', this.orders());
+      this.finishPaidVisit(paid.get(rounds[0].order_id)!);
+      for (const order of paid.values())
+        this.broadcastRealtimeOrderEvent({ type: 'ORDER_UPDATED', order });
+
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Could not confirm session payment. Retry the same bill.',
+      };
+    }
+  }
+
   async settleOrder(req: {
     orderId: string;
     paymentMethod: 'UPI' | 'CASH' | 'CARD';
@@ -3225,14 +3464,21 @@ export class RestaurantDataService {
       (req.discountAmount !== (order.discountAmount || 0) ||
         (req.appliedCouponCode || '') !== (order.appliedCouponCode || ''));
     const coupon = req.appliedCouponCode || undefined;
-    const taxable = Math.max(0, combinedSubtotal - finalDiscount);
-    const taxRate = (order.cgstRate ?? 2.5) + (order.sgstRate ?? 2.5);
+    const taxablePaise = Math.max(
+      0,
+      Math.round(combinedSubtotal * 100) - Math.round(finalDiscount * 100),
+    );
+    const settings = this.restaurant()?.taxSettings;
+    const taxRate =
+      (settings?.cgstRate ?? order.cgstRate ?? 2.5) + (settings?.sgstRate ?? order.sgstRate ?? 2.5);
+    const taxPaise = Math.round((taxablePaise * taxRate) / 100);
+    const servicePaise = Math.round(
+      (Math.round(combinedSubtotal * 100) *
+        (this.restaurant()?.taxSettings?.serviceChargeRate ?? 0)) /
+        100,
+    );
     const expected = changedDiscount
-      ? Math.round(
-          coupon
-            ? taxable + Math.round(taxable * taxRate) / 100 + serviceCharge
-            : grossTotal - finalDiscount,
-        )
+      ? Math.round((taxablePaise + taxPaise + servicePaise) / 100)
       : order.totalAmount;
     let payment: { amount_paise: number; settled_at: string };
     try {
@@ -3259,10 +3505,17 @@ export class RestaurantDataService {
     }
     const totalAmount = payment.amount_paise / 100;
     const now = payment.settled_at || new Date().toISOString();
+    const cgstPaise =
+      taxRate > 0
+        ? Math.round((taxPaise * (settings?.cgstRate ?? order.cgstRate ?? 2.5)) / taxRate)
+        : 0;
     const settledOrder: Order = {
       ...order,
       subtotal: combinedSubtotal,
-      taxAmount: combinedTax,
+      taxAmount: changedDiscount ? taxPaise / 100 : combinedTax,
+      cgstAmount: changedDiscount ? cgstPaise / 100 : order.cgstAmount,
+      sgstAmount: changedDiscount ? (taxPaise - cgstPaise) / 100 : order.sgstAmount,
+      serviceChargeAmount: changedDiscount ? servicePaise / 100 : serviceCharge,
       status: targetStatus,
       paymentStatus: 'PAID' as PaymentStatus,
       paymentMethod: req.paymentMethod,
@@ -3295,9 +3548,47 @@ export class RestaurantDataService {
       order: settledOrder,
     });
 
-    if (order.tableId || order.tableNumber) this.refreshTables();
-    void this.sendSettlementMessages(settledOrder);
+    this.finishPaidVisit(settledOrder);
     return { success: true };
+  }
+
+  private finishPaidVisit(order: Order): void {
+    const session = order.seatingSessionId;
+    const visit = session
+      ? this.orders().filter((o) => o.seatingSessionId === session && o.status !== 'CANCELLED')
+      : [order];
+    if (
+      order.paymentStatus !== 'PAID' ||
+      visit.some((o) => o.paymentStatus !== 'PAID' && o.paymentStatus !== 'REFUNDED')
+    )
+      return;
+    if (order.tableId || order.tableNumber) {
+      // Reflect the committed payment immediately, without sending a second status mutation.
+      // A delayed response for an earlier seating must never free a newly opened table.
+      this.tables.update((tables) =>
+        tables.map((t) => {
+          if (
+            !session ||
+            !order.tableId ||
+            t.id !== order.tableId ||
+            t.currentSeatingSessionId !== session ||
+            t.status !== 'OCCUPIED'
+          )
+            return t;
+          return {
+            ...t,
+            status: 'AVAILABLE' as const,
+            currentSeatingSessionId: undefined,
+            activeOrderId: undefined,
+            assignedStaffId: undefined,
+          };
+        }),
+      );
+      this.saveLocal('tables', this.tables());
+      this.refreshTables();
+    }
+    if (visit.some((o) => o.customerPhoneE164 || o.customerPhone)) this.loadCustomers();
+    void this.sendSettlementMessages(order);
   }
 
   private async sendSettlementMessages(order: Order): Promise<void> {
@@ -3400,10 +3691,17 @@ export class RestaurantDataService {
       );
   }
 
-  async splitSession(rounds: Order[], ways: number, discount?: number, coupon?: string) {
+  async splitSession(
+    rounds: Order[],
+    ways: number,
+    discount?: number,
+    coupon?: string,
+    allocation: { amounts_paise?: number[]; item_allocations?: Record<string, unknown[]> } = {},
+  ) {
     const result = await firstValueFrom(
       this.api.post<{ order: any; shares: any[] }[]>('/session-split', {
         order_ids: rounds.map((round) => round.id),
+        ...allocation,
         ways,
         discount_paise: discount === undefined ? undefined : Math.round(discount * 100),
         coupon_code: coupon || undefined,
@@ -3415,6 +3713,7 @@ export class RestaurantDataService {
       ...parts.filter((p) => !byId.has(p.orderId)),
       ...result.flatMap((r) => r.shares.map((p) => this.mapApiSplitBill(p))),
     ]);
+    this.saveLocal('split_bills', this.splitBills());
     return rounds.map((r) => byId.get(r.id) ?? r);
   }
 
@@ -3460,7 +3759,8 @@ export class RestaurantDataService {
   }
 
   fetchSplitBills(): void {
-    if (!this.isOnline()) return;
+    // The local POS can restore splits while cloud connectivity is down.
+    if (this.testMock) return;
     this.api.get<any>('/split-bills').subscribe({
       next: (res) => {
         const rawSplits = Array.isArray(res) ? res : res?.data || [];
@@ -3563,12 +3863,18 @@ export class RestaurantDataService {
       customerName,
       splitIndex,
       splitTotalCount,
-      splitType: (['ITEM', 'ITEM_BASED'].includes(
-        (sb.split_type || sb.splitType || 'equal').toUpperCase(),
-      )
-        ? 'ITEM_BASED'
-        : 'EQUAL') as 'EQUAL' | 'ITEM_BASED',
-      allocatedItems: existing?.allocatedItems || [],
+      splitType:
+        String(sb.split_type ?? sb.splitType).toUpperCase() === 'CUSTOM'
+          ? 'CUSTOM'
+          : ((['ITEM', 'ITEM_BASED'].includes(
+              (sb.split_type || sb.splitType || 'equal').toUpperCase(),
+            )
+              ? 'ITEM_BASED'
+              : 'EQUAL') as 'EQUAL' | 'ITEM_BASED'),
+      allocatedItems:
+        typeof sb.allocated_items_json === 'string'
+          ? JSON.parse(sb.allocated_items_json)
+          : (sb.allocated_items_json ?? existing?.allocatedItems ?? []),
       subtotal,
       discountAmount,
       taxAmount,
@@ -3648,10 +3954,12 @@ export class RestaurantDataService {
 
     // Check sibling splits for this order
     const orderSplits = updatedSplits.filter((b) => b.orderId === settledBill.orderId);
-    const allSettled = orderSplits.every((b) => b.paymentStatus === 'PAID');
-
     const order = this.orders().find((o) => o.id === settledBill.orderId);
     if (order) {
+      const allSettled =
+        orderSplits.every((b) => b.paymentStatus === 'PAID') &&
+        orderSplits.reduce((sum, b) => sum + Math.round(b.totalAmount * 100), 0) ===
+          Math.round(order.totalAmount * 100);
       const updatedOrder: Order = {
         ...order,
         paymentStatus: allSettled ? 'PAID' : 'PARTIALLY_PAID',
@@ -3663,8 +3971,7 @@ export class RestaurantDataService {
       this.orders.set(updatedOrders);
       this.saveLocal('orders', updatedOrders);
       this.broadcastRealtimeOrderEvent({ type: 'ORDER_UPDATED', order: updatedOrder });
-      if (allSettled) void this.sendSettlementMessages(updatedOrder);
-      if (allSettled && (order.tableId || order.tableNumber)) this.refreshTables();
+      if (allSettled) this.finishPaidVisit(updatedOrder);
     }
 
     return { success: true, splitBill: settledBill };
@@ -3840,7 +4147,10 @@ export class RestaurantDataService {
           processNext(index + 1);
           return;
         }
-        this.api.put<any>(`/orders/${item.orderId}/items`, item.payload).subscribe({
+        // Older queued dish edits also carried the cached table assignment.
+        const payload = { ...item.payload };
+        delete payload.table_id;
+        this.api.put<any>(`/orders/${item.orderId}/items`, payload).subscribe({
           next: () => {
             this.clearOfflineAction(item.id);
             processNext(index + 1);
@@ -4396,6 +4706,7 @@ export class RestaurantDataService {
     const refunded = this.refunds()
       .filter(
         (r) =>
+          r.status !== 'CANCELLED' &&
           (r.orderId === order.id || r.orderNumber === order.orderNumber) &&
           (!splitBillId || r.splitBillId === splitBillId),
       )
@@ -4403,7 +4714,13 @@ export class RestaurantDataService {
     if (splitBillId) {
       const split = this.splitBills().find((s) => s.id === splitBillId);
       if (split) {
-        return Math.max(0, split.totalAmount - refunded);
+        const orderReserved = this.refunds()
+          .filter((r) => r.orderId === order.id && r.status !== 'CANCELLED')
+          .reduce((sum, r) => sum + r.refundAmount, 0);
+        return Math.max(
+          0,
+          Math.min(split.totalAmount - refunded, order.totalAmount - orderReserved),
+        );
       }
     }
     return Math.max(0, order.totalAmount - refunded);
@@ -4595,6 +4912,8 @@ export class RestaurantDataService {
   async decideRefund(id: string, status: 'completed' | 'cancelled'): Promise<void> {
     await firstValueFrom(this.api.put(`/refunds/${id}/status`, { status }));
     this.fetchRefunds();
+    this.refreshOrders();
+    this.loadCustomers();
   }
 
   async recordRefund(req: {
@@ -4620,11 +4939,13 @@ export class RestaurantDataService {
         }),
       );
       let status = data.status;
+      let completedAt = data.completed_at;
       if (status === 'requested' && this.adminAuth.isManager() && req.status !== 'PENDING') {
         const decision = await firstValueFrom(
           this.api.put<any>(`/refunds/${data.id}/status`, { status: 'completed' }),
         );
         status = decision.status;
+        completedAt = decision.completed_at;
       }
       const refund: RefundRecord = {
         id: data.id,
@@ -4636,10 +4957,13 @@ export class RestaurantDataService {
         reason: data.reason,
         staffName: req.staffName,
         createdAt: data.requested_at,
+        completedAt,
         status:
           status === 'completed' ? 'COMPLETED' : status === 'cancelled' ? 'CANCELLED' : 'PENDING',
       };
       this.refunds.set([refund, ...this.refunds().filter((r) => r.id !== refund.id)]);
+      this.refreshOrders();
+      this.loadCustomers();
       return { success: true, refund };
     } catch (error: any) {
       return {
@@ -4785,7 +5109,6 @@ export class RestaurantDataService {
       return ing;
     });
     this.ingredients.set(list);
-    this.saveLocal('ingredients', list);
 
     const updated = list.find((i) => i.id === id)!;
 
@@ -4832,7 +5155,6 @@ export class RestaurantDataService {
     };
     const list = [...this.ingredients(), newIngredient];
     this.ingredients.set(list);
-    this.saveLocal('ingredients', list);
 
     if (this.isOnline()) {
       const payload = {
@@ -4852,7 +5174,6 @@ export class RestaurantDataService {
               i.id === tempId ? { ...i, id: item.id } : i,
             );
             this.ingredients.set(confirmed);
-            this.saveLocal('ingredients', confirmed);
           }
         },
         error: (err) => {
@@ -4870,6 +5191,96 @@ export class RestaurantDataService {
     return newIngredient;
   }
 
+  readonly purchasePriceHistory = signal<Record<string, IngredientPriceHistoryEntry[]>>({});
+
+  loadPurchasePriceHistory(ingredientId: string): void {
+    if (!this.isOnline() || !this.isValidUuid(ingredientId)) return;
+    this.api.get<any[]>(`/inventory/items/${ingredientId}/price-history`).subscribe({
+      next: (rows) => {
+        const mapped: IngredientPriceHistoryEntry[] = (rows || []).map((r) => ({
+          id: r.id || `ph-${Date.now()}-${Math.random()}`,
+          ingredientId: r.inventory_item_id || ingredientId,
+          pricePerUnit:
+            r.cost_per_unit_paise !== undefined
+              ? r.cost_per_unit_paise / 100
+              : Number(r.price_per_unit || r.pricePerUnit || 0),
+          previousPricePerUnit:
+            r.previous_cost_paise !== undefined && r.previous_cost_paise !== null
+              ? r.previous_cost_paise / 100
+              : r.previous_cost_per_unit_paise !== undefined && r.previous_cost_per_unit_paise !== null
+                ? r.previous_cost_per_unit_paise / 100
+                : (r.previousPricePerUnit ?? null),
+          unit: r.unit_of_measure || r.unit || 'kg',
+          source: r.source || 'RESTOCK',
+          note: r.notes || r.note || r.reason || '',
+          recordedBy: r.recorded_by || r.staff_name || 'System',
+          recordedAt: r.created_at || r.recorded_at || new Date().toISOString(),
+        }));
+        this.purchasePriceHistory.update((cur) => ({ ...cur, [ingredientId]: mapped }));
+      },
+      error: () => {
+        // Endpoint may not be exposed on older backend builds; local history remains intact.
+      },
+    });
+  }
+
+  appendLocalPriceHistory(entry: Omit<IngredientPriceHistoryEntry, 'id' | 'recordedAt'>): void {
+    const newEntry: IngredientPriceHistoryEntry = {
+      ...entry,
+      id: `ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      recordedAt: new Date().toISOString(),
+    };
+    this.purchasePriceHistory.update((cur) => ({
+      ...cur,
+      [entry.ingredientId]: [newEntry, ...(cur[entry.ingredientId] || [])],
+    }));
+  }
+
+  loadRecipes(): void {
+    if (!this.isOnline()) return;
+    this.api.get<any[]>('/inventory/recipes').subscribe({
+      next: (rows) => {
+        const mapped: Recipe[] = (rows || []).map((r) => {
+          const items: RecipeItem[] = (r.ingredients || r.items || []).map((it: any) => ({
+            ingredientId: it.inventory_item_id || it.ingredient_id || it.ingredientId,
+            quantity: Number(it.quantity || 0),
+            unit: (it.unit_of_measure || it.unit || 'kg').toLowerCase() as any,
+          }));
+          const menuItem = this.menuItems().find((m) => m.id === (r.menu_item_id || r.menuItemId));
+          return {
+            id: r.id,
+            menuItemId: r.menu_item_id || r.menuItemId,
+            menuItemName: r.menu_item_name || r.menuItemName || menuItem?.name || '',
+            version: Number(r.version || 1),
+            items,
+            instructions: r.preparation_notes || r.instructions || '',
+            indicativeCost:
+              r.indicative_cost_paise !== undefined
+                ? r.indicative_cost_paise / 100
+                : this.calculateRecipeCost(items),
+            isActive: r.is_active !== false,
+            createdAt: r.created_at || new Date().toISOString(),
+            updatedAt: r.updated_at || new Date().toISOString(),
+          };
+        });
+        this.recipes.set(mapped);
+      },
+      error: () => {
+        // Keep in-memory recipes if backend route is unavailable
+      },
+    });
+  }
+
+  fetchDailyClosingReport(dateStr: string) {
+    return this.api.get<any>(`/reports/daily-closing?date=${encodeURIComponent(dateStr)}`);
+  }
+
+  fetchStaffPerformanceReport(startDateIso: string, endDateIso: string) {
+    return this.api.get<any[]>(
+      `/reports/staff-performance?start_date=${encodeURIComponent(startDateIso)}&end_date=${encodeURIComponent(endDateIso)}`,
+    );
+  }
+
   adjustStock(params: {
     ingredientId: string;
     delta: number;
@@ -4878,18 +5289,41 @@ export class RestaurantDataService {
     referenceId?: string;
     staffName?: string;
     allowNegative?: boolean;
+    unitPrice?: number;
   }): { success: boolean; movement?: StockMovement; error?: string } {
     if (this.testMock) return this.testMock.adjustStock(params);
     const ing = this.ingredients().find((i) => i.id === params.ingredientId);
     if (!ing) return { success: false, error: 'Ingredient not found' };
+
+    if (params.type === 'WASTAGE' && params.delta < 0) {
+      return this.recordWastage({
+        ingredientId: ing.id,
+        quantity: Math.abs(params.delta),
+        unit: ing.unit,
+        reason: params.reason,
+        staffName: params.staffName || 'Staff',
+      }) as any;
+    }
+
     const quantityBefore = ing.currentStock;
-    const quantityAfter = quantityBefore + params.delta;
+    const quantityAfter = roundStock(quantityBefore + params.delta);
+    if (!params.allowNegative && quantityAfter < 0) {
+      return {
+        success: false,
+        error: `Resulting stock (${quantityAfter} ${ing.unit}) cannot be negative.`,
+      };
+    }
+
+    const previousCost = ing.costPerUnit;
+    const newCost =
+      params.unitPrice !== undefined && params.unitPrice >= 0 ? params.unitPrice : ing.costPerUnit;
+
     const movement: StockMovement = {
       id: `mov-${Date.now()}`,
       ingredientId: ing.id,
       ingredientName: ing.name,
       type: params.type,
-      quantityDelta: params.delta,
+      quantityDelta: roundStock(params.delta),
       quantityBefore,
       quantityAfter,
       unit: ing.unit,
@@ -4900,8 +5334,67 @@ export class RestaurantDataService {
     };
     this.stockMovements.set([movement, ...this.stockMovements()]);
     this.ingredients.set(
-      this.ingredients().map((i) => (i.id === ing.id ? { ...i, currentStock: quantityAfter } : i)),
+      this.ingredients().map((i) =>
+        i.id === ing.id
+          ? {
+              ...i,
+              currentStock: quantityAfter,
+              costPerUnit: newCost,
+              updatedAt: new Date().toISOString(),
+            }
+          : i,
+      ),
     );
+
+    if (params.unitPrice !== undefined && params.unitPrice >= 0) {
+      this.appendLocalPriceHistory({
+        ingredientId: ing.id,
+        pricePerUnit: params.unitPrice,
+        previousPricePerUnit: previousCost,
+        unit: ing.costUnit,
+        source: params.type || 'RESTOCK',
+        note: params.reason,
+        recordedBy: params.staffName || 'Staff',
+      });
+    }
+
+    if (this.isOnline() && this.isValidUuid(ing.id)) {
+      if (params.type === 'RESTOCK' && params.delta > 0) {
+        const purchasePayload: any = {
+          quantity: params.delta,
+          unit_of_measure: ing.unit,
+          notes: params.reason,
+          idempotency_key: `restock-${ing.id}-${Date.now()}`,
+        };
+        if (params.unitPrice !== undefined && params.unitPrice >= 0) {
+          purchasePayload.cost_per_unit_paise = Math.round(params.unitPrice * 100);
+        }
+        this.api.post<any>(`/inventory/items/${ing.id}/purchase`, purchasePayload).subscribe({
+          next: () => {
+            this.loadPurchasePriceHistory(ing.id);
+          },
+          error: (err) => {
+            if (!this.isConnectionOffline(err)) {
+              this.handleApiError('Failed to persist purchase restock to SQLite', err);
+            }
+          },
+        });
+      } else {
+        const payload: any = {
+          current_stock: quantityAfter,
+        };
+        if (params.unitPrice !== undefined && params.unitPrice >= 0) {
+          payload.cost_per_unit_paise = Math.round(params.unitPrice * 100);
+        }
+        this.api.put<any>(`/inventory/items/${ing.id}`, payload).subscribe({
+          error: (err) => {
+            if (!this.isConnectionOffline(err)) {
+              this.handleApiError('Failed to persist stock adjustment to SQLite', err);
+            }
+          },
+        });
+      }
+    }
     return { success: true, movement };
   }
 
@@ -4910,8 +5403,13 @@ export class RestaurantDataService {
     let totalCost = 0;
     for (const item of items || []) {
       const ing = this.ingredients().find((i) => i.id === item.ingredientId);
-      if (!ing || !ing.costPerUnit) continue;
-      totalCost += item.quantity * ing.costPerUnit;
+      if (!ing || !ing.costPerUnit || !item.quantity || item.quantity <= 0) continue;
+      try {
+        const converted = convertUnit(item.quantity, item.unit, ing.costUnit);
+        totalCost += converted * ing.costPerUnit;
+      } catch {
+        totalCost += item.quantity * ing.costPerUnit;
+      }
     }
     return Math.round(totalCost * 100) / 100;
   }
@@ -4922,9 +5420,10 @@ export class RestaurantDataService {
     if (this.testMock) return this.testMock.createRecipe(dto);
     const menuItem = this.menuItems().find((m) => m.id === dto.menuItemId);
     const now = new Date().toISOString();
+    const tempId = `rec-${Date.now()}`;
     const newRecipe: Recipe = {
       ...dto,
-      id: `rec-${Date.now()}`,
+      id: tempId,
       menuItemName: menuItem?.name || '',
       version: 1,
       indicativeCost: this.calculateRecipeCost(dto.items),
@@ -4934,7 +5433,32 @@ export class RestaurantDataService {
     };
     const updatedRecipes = [newRecipe, ...this.recipes()];
     this.recipes.set(updatedRecipes);
-    this.saveLocal('recipes', updatedRecipes);
+
+    if (this.isOnline()) {
+      const payload = {
+        menu_item_id: dto.menuItemId,
+        yield_quantity: 1,
+        preparation_notes: dto.instructions || '',
+        ingredients: (dto.items || []).map((it) => ({
+          inventory_item_id: it.ingredientId,
+          quantity: it.quantity,
+          unit_of_measure: it.unit,
+        })),
+      };
+      this.api.post<any>('/inventory/recipes', payload).subscribe({
+        next: (res) => {
+          const saved = res?.data || res;
+          if (saved?.id) {
+            this.recipes.update((list) =>
+              list.map((r) => (r.id === tempId ? { ...r, id: saved.id } : r)),
+            );
+          }
+        },
+        error: () => {
+          // Graceful fallback if backend route not yet active
+        },
+      });
+    }
     return { success: true, recipe: newRecipe };
   }
 
@@ -4955,7 +5479,25 @@ export class RestaurantDataService {
     };
     const updatedRecipes = this.recipes().map((r) => (r.id === id ? updated : r));
     this.recipes.set(updatedRecipes);
-    this.saveLocal('recipes', updatedRecipes);
+
+    if (this.isOnline() && this.isValidUuid(id)) {
+      const payload = {
+        menu_item_id: updated.menuItemId,
+        yield_quantity: 1,
+        preparation_notes: updated.instructions || '',
+        is_active: updated.isActive,
+        ingredients: (updated.items || []).map((it) => ({
+          inventory_item_id: it.ingredientId,
+          quantity: it.quantity,
+          unit_of_measure: it.unit,
+        })),
+      };
+      this.api.put<any>(`/inventory/recipes/${id}`, payload).subscribe({
+        error: () => {
+          // Graceful fallback if backend route not yet active
+        },
+      });
+    }
     return { success: true, recipe: updated };
   }
 
@@ -5191,6 +5733,7 @@ export class RestaurantDataService {
    * saveLocal is a no-op method to safely absorb legacy calls without writing business state to localStorage.
    */
   saveLocal(key: string, data: any): void {
+    if (key === 'ingredients' || key === 'recipes') return;
     try {
       localStorage.setItem(key, JSON.stringify(data));
     } catch (e) {}

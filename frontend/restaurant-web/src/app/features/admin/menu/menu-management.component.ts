@@ -420,6 +420,9 @@ import { EmptyStateComponent } from '../../../shared/components/empty-state/empt
       }
 
       .toolbar-card {
+        position: sticky;
+        top: calc(var(--topbar-height, 64px) + 12px);
+        z-index: 20;
         background: var(--color-surface, #ffffff);
         border: 1px solid var(--color-border, #e2e8f0);
         border-radius: var(--radius-md, 12px);
@@ -429,7 +432,7 @@ import { EmptyStateComponent } from '../../../shared/components/empty-state/empt
         justify-content: space-between;
         gap: 16px;
         flex-wrap: wrap;
-        box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.04));
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
       }
 
       .toolbar-categories-rail {

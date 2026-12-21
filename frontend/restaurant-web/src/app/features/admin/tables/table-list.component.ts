@@ -1,3 +1,4 @@
+import { sessionPrice, roundDownDiscount } from '../../../core/models/session-pricing';
 import {
   groupOrdersIntoSessions,
   needsKitchen,
@@ -2224,14 +2225,28 @@ import { environment } from '../../../../environments/environment';
                   <i class="ph ph-key"></i>
                   <input
                     id="tblAdminPasswordInput"
-                    type="password"
-                    class="form-input"
+                    [type]="showServerAdminPassword() ? 'text' : 'password'"
+                    class="form-input has-password-toggle"
                     placeholder="Enter admin password"
                     [ngModel]="serverAdminPassword()"
                     (ngModelChange)="serverAdminPassword.set($event); serverAdminError.set('')"
                     (keydown.enter)="confirmServerAdminChange()"
                     autofocus
                   />
+                  <button
+                    type="button"
+                    class="password-toggle-btn"
+                    (click)="showServerAdminPassword.set(!showServerAdminPassword())"
+                    [attr.aria-label]="
+                      showServerAdminPassword() ? 'Hide password' : 'Show password'
+                    "
+                  >
+                    <i
+                      class="ph"
+                      [class.ph-eye]="!showServerAdminPassword()"
+                      [class.ph-eye-slash]="showServerAdminPassword()"
+                    ></i>
+                  </button>
                 </div>
                 <span class="hint-text">Default master password: <code>admin123</code></span>
               </div>
@@ -2658,7 +2673,7 @@ import { environment } from '../../../../environments/environment';
                     <i class="ph ph-split-horizontal"></i>
                     <span
                       >This dining order is split into
-                      {{ getOrderSplitBills(ord.id).length }} individual bills.</span
+                      {{ getOrderSplitBills(ord.id).length }} individual bills.@if (getRemainingSplitBalance(ord.id) > 0) { Remaining: {{ getRemainingSplitBalance(ord.id) | currencyInr }}}</span
                     >
                   </div>
 
@@ -2715,7 +2730,7 @@ import { environment } from '../../../../environments/environment';
                   @if (areAllSplitBillsPaid(ord.id)) {
                     <div class="alert-box success" style="margin-top: 12px;">
                       <i class="ph ph-check-circle"></i>
-                      <span>All split parts have been paid in full! Ready to complete order.</span>
+                      <span>All parts of this order have been paid.</span>
                     </div>
                   }
                 </div>
@@ -2774,11 +2789,11 @@ import { environment } from '../../../../environments/environment';
                   @if (areAllSplitBillsPaid(ord.id)) {
                     <button
                       class="btn btn-success"
-                      (click)="confirmCanvasSettlement()"
+                      (click)="closeCanvasSettleModal()"
                       [disabled]="isSettling()"
                     >
                       <i class="ph ph-check"></i>
-                      <span>Complete Order &amp; Release Table</span>
+                      <span>Done</span>
                     </button>
                   } @else {
                     <button class="btn btn-secondary" disabled>
@@ -3223,6 +3238,9 @@ import { environment } from '../../../../environments/environment';
 
       /* Places / Room Toolbar */
       .places-toolbar {
+        position: sticky;
+        top: calc(var(--topbar-height, 64px) + 12px);
+        z-index: 20;
         background: var(--color-surface, #ffffff);
         border: 1px solid var(--color-border, #e2e8f0);
         border-radius: var(--radius-md, 12px);
@@ -3232,6 +3250,7 @@ import { environment } from '../../../../environments/environment';
         justify-content: space-between;
         gap: 16px;
         flex-wrap: wrap;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
       }
 
       .places-nav {
@@ -8815,6 +8834,7 @@ export class TableListComponent implements OnInit {
 
   showServerAdminModal = signal<boolean>(false);
   serverAdminPassword = signal<string>('');
+  showServerAdminPassword = signal<boolean>(false);
   serverAdminError = signal<string>('');
   targetServerOrder = signal<Order | null>(null);
   selectedServerStaffId = signal<string | null>(null);
@@ -10190,15 +10210,10 @@ export class TableListComponent implements OnInit {
 
   getEffectiveDiscount(ord: Order | null): number {
     if (!ord) return 0;
-    const subtotal = ord.subtotal || ord.totalAmount || 0;
-    const cgstRate = this.restaurant()?.taxSettings?.cgstRate ?? 2.5;
-    const sgstRate = this.restaurant()?.taxSettings?.sgstRate ?? 2.5;
-    const taxRate = cgstRate + sgstRate;
+    const subtotal = ord.subtotal || 0;
     if (this.settleDiscountMode() === 'CUSTOM') {
-      const tax = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-      const grossTotal = Math.round((subtotal + tax) * 100) / 100;
       const disc = Math.max(0, this.customDiscountRupees() || 0);
-      return Math.min(grossTotal, Math.round(disc * 100) / 100);
+      return Math.min(subtotal, Math.round(disc * 100) / 100);
     } else {
       const code = this.selectedCouponCode();
       if (!code) return 0;
@@ -10215,38 +10230,34 @@ export class TableListComponent implements OnInit {
       } else {
         disc = coup.discountValue;
       }
-      return Math.min(subtotal, Math.round(disc * 100) / 100);
+      return Math.min(subtotal, coup.maxDiscountAmount ?? subtotal, Math.round(disc * 100) / 100);
     }
   }
 
   getSettlementTax(ord: Order | null): number {
     if (!ord) return 0;
-    const subtotal = ord.subtotal || ord.totalAmount || 0;
-    const cgstRate = this.restaurant()?.taxSettings?.cgstRate ?? 2.5;
-    const sgstRate = this.restaurant()?.taxSettings?.sgstRate ?? 2.5;
-    const taxRate = cgstRate + sgstRate;
-    if (this.settleDiscountMode() === 'COUPON') {
-      const couponDisc = this.getEffectiveDiscount(ord);
-      const taxable = Math.max(0, subtotal - couponDisc);
-      return Math.round(taxable * (taxRate / 100) * 100) / 100;
-    } else {
-      return Math.round(subtotal * (taxRate / 100) * 100) / 100;
-    }
+    const code = this.settleDiscountMode() === 'COUPON' ? this.selectedCouponCode() : '';
+    return (
+      sessionPrice(
+        ord,
+        this.getEffectiveDiscount(ord),
+        this.restaurant()?.taxSettings,
+        code,
+      ).reduce((sum, r) => sum + Math.round(r.tax * 100), 0) / 100
+    );
   }
 
   getSettlementTotal(ord: Order | null): number {
     if (!ord) return 0;
-    const subtotal = ord.subtotal || ord.totalAmount || 0;
-    const tax = this.getSettlementTax(ord);
-    if (this.settleDiscountMode() === 'COUPON') {
-      const couponDisc = this.getEffectiveDiscount(ord);
-      const taxable = Math.max(0, subtotal - couponDisc);
-      return Math.round(Math.max(0, taxable + tax));
-    } else {
-      const grossTotal = subtotal + tax;
-      const adminDisc = this.getEffectiveDiscount(ord);
-      return Math.round(Math.max(0, grossTotal - adminDisc));
-    }
+    const code = this.settleDiscountMode() === 'COUPON' ? this.selectedCouponCode() : '';
+    return (
+      sessionPrice(
+        ord,
+        this.getEffectiveDiscount(ord),
+        this.restaurant()?.taxSettings,
+        code,
+      ).reduce((sum, r) => sum + Math.round(r.total * 100), 0) / 100
+    );
   }
 
   onCustomDiscountChange(event: Event, maxLimit: number): void {
@@ -10254,7 +10265,7 @@ export class TableListComponent implements OnInit {
     if (isNaN(val) || val < 0) {
       this.customDiscountRupees.set(0);
     } else {
-      this.customDiscountRupees.set(Math.min(maxLimit, Math.round(val)));
+      this.customDiscountRupees.set(Math.min(maxLimit, Math.round(val * 100) / 100));
     }
     this.selectedCouponCode.set('');
   }
@@ -10267,15 +10278,9 @@ export class TableListComponent implements OnInit {
 
   applyRoundOffDiscount(ord: Order): void {
     this.settleDiscountMode.set('CUSTOM');
-    const subtotal = ord.subtotal || ord.totalAmount || 0;
-    const cgstRate = this.restaurant()?.taxSettings?.cgstRate ?? 2.5;
-    const sgstRate = this.restaurant()?.taxSettings?.sgstRate ?? 2.5;
-    const taxRate = cgstRate + sgstRate;
-    const tax = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-    const grossTotal = Math.round((subtotal + tax) * 100) / 100;
-    const roundedDown = Math.floor(grossTotal / 10) * 10;
-    const neededOff = Math.max(0, Math.round((grossTotal - roundedDown) * 100) / 100);
-    this.customDiscountRupees.set(neededOff);
+    this.customDiscountRupees.set(
+      roundDownDiscount(ord, this.getEffectiveDiscount(ord), this.restaurant()?.taxSettings),
+    );
     this.selectedCouponCode.set('');
   }
 
@@ -10293,6 +10298,14 @@ export class TableListComponent implements OnInit {
 
   getOrderSplitBills(orderId: string): SplitBill[] {
     return this.mock.splitBills ? this.mock.splitBills().filter((b) => b.orderId === orderId) : [];
+  }
+
+  getRemainingSplitBalance(orderId: string): number {
+    return (
+      this.getOrderSplitBills(orderId)
+        .filter((s) => s.paymentStatus !== 'PAID')
+        .reduce((sum, s) => sum + Math.round(s.totalAmount * 100), 0) / 100
+    );
   }
 
   areAllSplitBillsPaid(orderId: string): boolean {
@@ -10366,8 +10379,8 @@ export class TableListComponent implements OnInit {
       this.toastService.success(
         `Part #${split.splitIndex} (${split.totalAmount}) settled via ${tender}.`,
       );
-      if (this.areAllSplitBillsPaid(order.id)) {
-        this.toastService.info('All split bills are paid! You can now complete the order.');
+      if (this.mock.orders().some((o) => o.id === order.id && o.paymentStatus === 'PAID')) {
+        this.closeCanvasSettleModal();
       }
     } else {
       this.toastService.error(res.error || 'Failed to settle split bill');
@@ -10412,10 +10425,7 @@ export class TableListComponent implements OnInit {
       }
     }
 
-    if (ord.tableId || ord.tableNumber) {
-      this.mock.recalculateTableStatus(ord.tableId || ord.tableNumber!);
-    }
-
+    // Settlement already reconciles the floor with the committed POS session.
     this.toastService.success(
       `Order #${ord.orderNumber} successfully settled & marked COMPLETED via ${method}`,
     );

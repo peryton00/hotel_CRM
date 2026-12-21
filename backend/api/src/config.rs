@@ -1,8 +1,8 @@
 use axum::extract::FromRef;
 use sqlx::PgPool;
-use std::env;
+use std::{env, fmt};
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AppConfig {
     pub port: u16,
     pub database_url: String,
@@ -72,7 +72,10 @@ impl AppConfig {
             env::var("SUPABASE_URL").ok()
         };
 
-        let environment = env::var("ENVIRONMENT").unwrap_or_else(|_| "production".to_string());
+        let environment = env::var("ENVIRONMENT")
+            .unwrap_or_else(|_| "production".to_string())
+            .trim()
+            .to_ascii_lowercase();
 
         let allowed_origins_raw = env::var("ALLOWED_ORIGINS")
             .unwrap_or_else(|_| "http://tauri.localhost,https://tauri.localhost,tauri://localhost,http://localhost:4200,http://127.0.0.1:4200,http://localhost:3001,http://127.0.0.1:3001,https://gurukripadhaba-menu.vercel.app,http://127.0.0.1:3000,http://localhost:3000".to_string());
@@ -80,7 +83,7 @@ impl AppConfig {
         let allowed_origins = allowed_origins_raw
             .split(',')
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && s != "*")
             .collect();
 
         let allow_dev_auth = cfg!(debug_assertions)
@@ -120,5 +123,56 @@ impl FromRef<AppState> for PgPool {
 impl FromRef<AppState> for AppConfig {
     fn from_ref(state: &AppState) -> Self {
         state.config.clone()
+    }
+}
+
+impl fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppConfig")
+            .field("port", &self.port)
+            .field("database_url", &"[REDACTED]")
+            .field(
+                "local_database_url",
+                &self.local_database_url.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("device_sync_url", &self.device_sync_url)
+            .field(
+                "device_sync_token",
+                &self.device_sync_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("is_offline_first", &self.is_offline_first)
+            .field("supabase_jwt_secret", &"[REDACTED]")
+            .field("supabase_url", &self.supabase_url)
+            .field("allowed_origins", &self.allowed_origins)
+            .field("environment", &self.environment)
+            .field("allow_dev_auth", &self.allow_dev_auth)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_config_debug_redacts_secrets() {
+        let cfg = AppConfig {
+            port: 3000,
+            database_url: "postgres://user:supersecret@localhost/db".into(),
+            local_database_url: Some("sqlite://secret.db".into()),
+            device_sync_url: None,
+            device_sync_token: Some("sync-token-123".into()),
+            is_offline_first: false,
+            supabase_jwt_secret: "jwt-secret-value-that-must-not-leak".into(),
+            supabase_url: None,
+            allowed_origins: vec!["http://localhost:4200".into()],
+            environment: "production".into(),
+            allow_dev_auth: false,
+        };
+        let rendered = format!("{cfg:?}");
+        assert!(!rendered.contains("supersecret"));
+        assert!(!rendered.contains("sync-token-123"));
+        assert!(!rendered.contains("jwt-secret-value-that-must-not-leak"));
+        assert!(rendered.contains("[REDACTED]"));
     }
 }

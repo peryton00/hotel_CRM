@@ -123,7 +123,7 @@ export async function placeOrder(body: {
   }
 }
 
-export async function getCustomerOrders(phone?: string, tableId?: string) {
+export async function getCustomerOrders(_phone?: string, tableId?: string) {
   try {
     let url = '/api/order-history?view=guest';
     if (tableId && tableId.trim().length > 0) {

@@ -31,6 +31,8 @@ export interface FinancialSummary {
   outstandingReceivables: number;
   /** Total tax (CGST + SGST) on non-cancelled orders */
   totalTax: number;
+  refundTax: number;
+  netTax: number;
   /** Number of orders with status === 'SERVED' || status === 'COMPLETED' */
   fulfilledOrdersCount: number;
   /** Number of non-cancelled orders that are fully paid */
@@ -337,6 +339,29 @@ export function calculateFinancialSummary(
 
   // 6. Tax, counts, and AOV
   const taxPaise = salesOrders.reduce((sum, o) => sum + safePaise(o.taxAmount), 0);
+  // Allocate the invoice tax proportionally across completed monetary refunds.
+  let refundTaxPaise = 0;
+  for (const order of uniqueOrders) {
+    const total = safePaise(order.totalAmount);
+    if (total <= 0) continue;
+    let previous = 0;
+    const rows = uniqueRefunds
+      .filter((r) => r.orderId === order.id && r.status === 'COMPLETED')
+      .sort(
+        (a, b) =>
+          (getRefundCompletionTimestamp(a) || '').localeCompare(
+            getRefundCompletionTimestamp(b) || '',
+          ) || a.id.localeCompare(b.id),
+      );
+    for (const refund of rows) {
+      const end = Math.min(total, previous + safePaise(refund.refundAmount));
+      const portion =
+        Math.round((safePaise(order.taxAmount) * end) / total) -
+        Math.round((safePaise(order.taxAmount) * previous) / total);
+      if (completedRefunds.some((r) => r.id === refund.id)) refundTaxPaise += portion;
+      previous = end;
+    }
+  }
   const fulfilledOrdersCount = salesOrders.filter(
     (o) => o.status === 'DISPATCHED' || o.status === 'SERVED' || o.status === 'COMPLETED',
   ).length;
@@ -390,6 +415,8 @@ export function calculateFinancialSummary(
     netRevenue: Math.round(netRevenuePaise) / 100,
     outstandingReceivables: Math.round(outstandingPaise) / 100,
     totalTax: Math.round(taxPaise) / 100,
+    refundTax: refundTaxPaise / 100,
+    netTax: (taxPaise - refundTaxPaise) / 100,
     fulfilledOrdersCount,
     paidOrdersCount,
     cancelledOrdersCount: uniqueOrders.filter(

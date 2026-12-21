@@ -63,8 +63,20 @@ import { ToastService } from '../../../core/services/toast.service';
             <span class="m-val">{{ cust.totalSpend | currencyInr }}</span>
           </div>
           <div class="metric-card">
-            <span class="m-label">Total Visits</span>
-            <span class="m-val">{{ cust.visitCount }} times</span>
+            <span class="m-label">Lifetime Visits</span>
+            <span class="m-val">{{ cust.visitCount }} visits</span>
+          </div>
+          <div class="metric-card">
+            <span class="m-label">Reward Cycle</span>
+            <span class="m-val">{{ rewardCycle().cycleVisits }} / {{ rewardCycle().target }}</span>
+            <span style="font-size: 0.75rem; color: var(--color-text-muted);">
+              @if (rewardCycle().visitsAway === 0) {
+                Reward unlocked!
+              } @else {
+                next reward {{ rewardCycle().visitsAway }}
+                {{ rewardCycle().visitsAway === 1 ? 'visit' : 'visits' }} away
+              }
+            </span>
           </div>
           <div class="metric-card">
             <span class="m-label">Average Order</span>
@@ -152,7 +164,7 @@ import { ToastService } from '../../../core/services/toast.service';
             </div>
 
             <div class="panel-box">
-              <h2 class="heading-card">Assigned Coupons & Offers</h2>
+              <h2 class="heading-card">Coupon Wallet ({{ assignedCoupons().length }} active)</h2>
               <div class="coupon-chips">
                 @for (coup of assignedCoupons(); track coup.id) {
                   <div class="coupon-chip">
@@ -317,10 +329,10 @@ import { ToastService } from '../../../core/services/toast.service';
 
       .metrics-row {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(5, 1fr);
         gap: 16px;
 
-        @media (max-width: 900px) {
+        @media (max-width: 1100px) {
           grid-template-columns: repeat(2, 1fr);
         }
       }
@@ -501,6 +513,14 @@ export class CustomerDetailComponent implements OnInit {
       .filter((o) => o.customerId === cust.id || o.customerPhone === cust.phone);
   });
 
+  rewardCycle = computed(() => {
+    const target = Math.max(1, this.dataService.milestoneRewardConfig().targetVisits || 7);
+    const visits = Math.max(0, this.customer()?.visitCount || 0);
+    const cycleVisits = visits === 0 ? 0 : visits % target === 0 ? target : visits % target;
+    const visitsAway = visits === 0 ? target : visits % target === 0 ? 0 : target - (visits % target);
+    return { cycleVisits, target, visitsAway };
+  });
+
   assignedCoupons = computed(() => {
     const cust = this.customer();
     if (!cust) return [];
@@ -524,6 +544,7 @@ export class CustomerDetailComponent implements OnInit {
 
   ngOnInit(): void {
     this.dataService.loadCustomers();
+    this.dataService.loadCoupons();
     this.route.paramMap.subscribe((params) => {
       this.customerId.set(params.get('customerId') || '');
     });

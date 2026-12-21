@@ -20,7 +20,95 @@ import { AuditLogEntry } from '../../../core/models/audit.model';
 import { WhatsAppBridgeService } from '../../../core/services/whatsapp-bridge.service';
 
 type SettingsTab =
-  'general' | 'tax' | 'printer' | 'whatsapp' | 'service' | 'maintenance' | 'security' | 'reset';
+  | 'general'
+  | 'tax'
+  | 'printer'
+  | 'whatsapp'
+  | 'service'
+  | 'maintenance'
+  | 'backup'
+  | 'security'
+  | 'reset';
+
+interface BackupConfig {
+  destination_dir: string | null;
+  resolved_destination_dir: string;
+  retention_count: number;
+  auto_backup_enabled: boolean;
+  last_backup_at: string | null;
+  last_backup_size_bytes: number | null;
+  last_backup_status: 'ok' | 'error' | null;
+  last_backup_error: string | null;
+}
+
+interface BackupEntry {
+  name: string;
+  path: string;
+  size_bytes: number;
+  created_at: string;
+  reason: string;
+}
+
+interface BackupVerifyResult {
+  valid: boolean;
+  integrity_check: string;
+  tables_verified: string[];
+  targetLabel: string;
+}
+
+interface BackendPrinterConfig {
+  restaurant_id?: string;
+  target: 'WINDOWS' | 'NETWORK';
+  printer_name: string | null;
+  network_address: string | null;
+  paper_width_mm: number;
+  auto_print_kot: boolean;
+  auto_print_invoice: boolean;
+  updated_at?: string;
+}
+
+interface PrintQueueItem {
+  id: string;
+  job_type: string;
+  reference_id: string | null;
+  paper_width_mm: number;
+  target: string;
+  printer_name: string | null;
+  network_address: string | null;
+  status: string;
+  retry_count: number;
+  last_error: string | null;
+  printed_at: string | null;
+  created_at: string;
+}
+
+interface PrintQueueSummary {
+  pending: number;
+  failed: number;
+  printed: number;
+}
+
+interface WhatsAppOutboxItem {
+  id: string;
+  phone_digits: string;
+  message_type: string;
+  message_body: string;
+  dedupe_key: string | null;
+  status: string;
+  retry_count: number;
+  max_retries: number;
+  next_retry_at: string | null;
+  last_error: string | null;
+  sent_at: string | null;
+  created_at: string;
+}
+
+interface WhatsAppOutboxSummary {
+  pending: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+}
 
 @Component({
   selector: 'app-settings',
@@ -45,7 +133,7 @@ type SettingsTab =
           </p>
         </div>
 
-        @if (activeTab !== 'security' && activeTab !== 'reset') {
+        @if (activeTab !== 'security' && activeTab !== 'reset' && activeTab !== 'backup') {
           <div class="header-actions-group">
             @if (isDirty()) {
               <button
@@ -1045,34 +1133,95 @@ type SettingsTab =
                       <span class="switch-slider"></span>
                     </div>
                   </label>
+
+                  <label class="apple-switch-tile">
+                    <div class="switch-tile-left">
+                      <div class="tile-icon-box">
+                        <i class="ph ph-cooking-pot"></i>
+                      </div>
+                      <div class="tile-meta">
+                        <div class="tile-title-row">
+                          <strong>Auto-Print Kitchen KOT</strong>
+                          <code class="hex-badge">DISPATCH</code>
+                        </div>
+                        <span class="tile-subtitle">
+                          Automatically spool KOT slip when an order round is sent to kitchen
+                        </span>
+                      </div>
+                    </div>
+                    <div class="apple-switch">
+                      <input
+                        type="checkbox"
+                        [checked]="autoPrintKot()"
+                        (change)="autoPrintKot.set($any($event.target).checked); savePrinterConfigToBackend()"
+                      />
+                      <span class="switch-slider"></span>
+                    </div>
+                  </label>
+
+                  <label class="apple-switch-tile">
+                    <div class="switch-tile-left">
+                      <div class="tile-icon-box">
+                        <i class="ph ph-receipt"></i>
+                      </div>
+                      <div class="tile-meta">
+                        <div class="tile-title-row">
+                          <strong>Auto-Print Consolidated Invoice</strong>
+                          <code class="hex-badge">SETTLE</code>
+                        </div>
+                        <span class="tile-subtitle">
+                          Automatically print customer receipt upon session settlement
+                        </span>
+                      </div>
+                    </div>
+                    <div class="apple-switch">
+                      <input
+                        type="checkbox"
+                        [checked]="autoPrintInvoice()"
+                        (change)="autoPrintInvoice.set($any($event.target).checked); savePrinterConfigToBackend()"
+                      />
+                      <span class="switch-slider"></span>
+                    </div>
+                  </label>
                 </div>
 
-                <!-- Hardware Communication Verification Slate -->
+                <!-- Save Default Printer Config + Hardware Communication Verification Slate -->
                 <div class="printer-test-cluster apple-test-slate">
                   <div class="cluster-info">
                     <div class="test-slate-title">
                       <i class="ph ph-check-circle"></i>
-                      <strong>Verify Hardware Communication</strong>
+                      <strong>Verify &amp; Persist Printer Defaults</strong>
                     </div>
                     <p class="text-xs text-muted">
-                      Send an instant test slip to verify character alignment, font scaling, barcode
-                      rendering, and cutter mechanics.
+                      Save your default printer selection to the local POS database or send an
+                      instant test slip to verify alignment and cutter mechanics.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    class="btn btn-primary btn-sm test-print-btn"
-                    (click)="testThermalPrint()"
-                    [disabled]="isTestingPrint()"
-                  >
-                    @if (isTestingPrint()) {
-                      <i class="ph ph-spinner ph-spin"></i>
-                      <span>Printing Test...</span>
-                    } @else {
-                      <i class="ph ph-printer"></i>
-                      <span>Send Test Slip</span>
-                    }
-                  </button>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      (click)="savePrinterConfigToBackend()"
+                      [disabled]="isSavingPrinterConfig()"
+                    >
+                      <i class="ph ph-floppy-disk"></i>
+                      <span>{{ isSavingPrinterConfig() ? 'Saving...' : 'Save Default' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm test-print-btn"
+                      (click)="testThermalPrint()"
+                      [disabled]="isTestingPrint()"
+                    >
+                      @if (isTestingPrint()) {
+                        <i class="ph ph-spinner ph-spin"></i>
+                        <span>Printing Test...</span>
+                      } @else {
+                        <i class="ph ph-printer"></i>
+                        <span>Send Test Slip</span>
+                      }
+                    </button>
+                  </div>
                 </div>
 
                 <!-- Live Monospace Paper Tape Emulation -->
@@ -1119,6 +1268,111 @@ type SettingsTab =
                     </div>
                   </div>
                 </div>
+              </div>
+
+              <!-- PRINT JOB QUEUE & RETRY CARD -->
+              <div class="panel-box apple-card hw-queue-card" style="grid-column: 1 / -1;">
+                <div class="panel-header-row">
+                  <div class="panel-title-group">
+                    <div class="panel-icon-wrap icon-blue">
+                      <i class="ph ph-queue"></i>
+                    </div>
+                    <div class="panel-title-text">
+                      <h2 class="heading-card">Print Job Queue &amp; Recovery</h2>
+                      <p class="panel-subtitle">
+                        Failed or pending thermal print jobs queued locally for automatic or manual retry.
+                      </p>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      (click)="loadPrintQueue()"
+                      [disabled]="isLoadingPrintQueue()"
+                    >
+                      <i class="ph ph-arrows-clockwise" [class.ph-spin]="isLoadingPrintQueue()"></i>
+                      <span>Refresh</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm"
+                      (click)="retryPrintQueue()"
+                      [disabled]="isRetryingPrintQueue() || (printQueueSummary().failed === 0 && printQueueSummary().pending === 0)"
+                    >
+                      <i class="ph ph-play"></i>
+                      <span>{{ isRetryingPrintQueue() ? 'Retrying...' : 'Retry All Failed' }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="hw-summary-pills">
+                  <span class="hw-pill hw-pill-pending">Pending: {{ printQueueSummary().pending }}</span>
+                  <span class="hw-pill hw-pill-failed">Failed: {{ printQueueSummary().failed }}</span>
+                  <span class="hw-pill hw-pill-ok">Printed: {{ printQueueSummary().printed }}</span>
+                </div>
+
+                @if (printQueueItems().length === 0) {
+                  <p class="text-xs text-muted" style="margin-top: 12px;">
+                    No print jobs recorded yet.
+                  </p>
+                } @else {
+                  <div class="hw-queue-table-wrap">
+                    <table class="hw-queue-table">
+                      <thead>
+                        <tr>
+                          <th>Type</th>
+                          <th>Target / Printer</th>
+                          <th>Width</th>
+                          <th>Status</th>
+                          <th>Retries</th>
+                          <th>Error</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (job of printQueueItems(); track job.id) {
+                          <tr>
+                            <td>
+                              <strong>{{ job.job_type }}</strong>
+                              @if (job.reference_id) {
+                                <div class="text-xs text-muted font-mono">{{ job.reference_id }}</div>
+                              }
+                            </td>
+                            <td class="text-xs">
+                              {{ job.target }}
+                              @if (job.printer_name || job.network_address) {
+                                <span class="text-muted">({{ job.printer_name || job.network_address }})</span>
+                              }
+                            </td>
+                            <td class="text-xs">{{ job.paper_width_mm }}mm</td>
+                            <td>
+                              <span class="hw-status-badge" [class]="'status-' + job.status.toLowerCase()">
+                                {{ job.status }}
+                              </span>
+                            </td>
+                            <td class="text-xs">{{ job.retry_count }}</td>
+                            <td class="text-xs text-muted">{{ job.last_error || '—' }}</td>
+                            <td>
+                              @if (job.status === 'FAILED' || job.status === 'PENDING') {
+                                <button
+                                  type="button"
+                                  class="btn btn-secondary btn-sm"
+                                  (click)="retryPrintQueue(job.id)"
+                                  [disabled]="isRetryingPrintQueue()"
+                                >
+                                  Retry
+                                </button>
+                              } @else {
+                                <span class="text-xs text-muted">Done</span>
+                              }
+                            </td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                }
               </div>
             </div>
           }
@@ -1407,6 +1661,116 @@ type SettingsTab =
                     </div>
                   </div>
                 </div>
+              </div>
+
+              <!-- Panel 3: WhatsApp Outbox & Delivery History -->
+              <div class="panel-box apple-card hw-queue-card" style="grid-column: 1 / -1;">
+                <div class="panel-header-row">
+                  <div class="panel-title-group">
+                    <div class="panel-icon-wrap icon-green">
+                      <i class="ph ph-paper-plane-tilt"></i>
+                    </div>
+                    <div class="panel-title-text">
+                      <h2 class="heading-card">WhatsApp Outbox &amp; Delivery History</h2>
+                      <p class="panel-subtitle">
+                        Persistent message queue with automatic exponential backoff and manual retry.
+                      </p>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      (click)="loadWhatsAppOutbox()"
+                      [disabled]="isLoadingOutbox()"
+                    >
+                      <i class="ph ph-arrows-clockwise" [class.ph-spin]="isLoadingOutbox()"></i>
+                      <span>Refresh</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm"
+                      (click)="retryWhatsAppOutbox()"
+                      [disabled]="isRetryingOutbox() || whatsappOutboxSummary().failed === 0"
+                    >
+                      <i class="ph ph-arrow-clockwise"></i>
+                      <span>{{ isRetryingOutbox() ? 'Retrying...' : 'Retry All Failed' }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="hw-filter-row">
+                  <div class="hw-summary-pills">
+                    <span class="hw-pill hw-pill-pending">Pending: {{ whatsappOutboxSummary().pending }}</span>
+                    <span class="hw-pill hw-pill-ok">Sent: {{ whatsappOutboxSummary().sent }}</span>
+                    <span class="hw-pill hw-pill-failed">Failed: {{ whatsappOutboxSummary().failed }}</span>
+                    <span class="hw-pill hw-pill-muted">Skipped: {{ whatsappOutboxSummary().skipped }}</span>
+                  </div>
+                  <select
+                    class="form-select"
+                    style="width: auto; min-width: 140px;"
+                    [ngModel]="whatsappOutboxFilter()"
+                    (ngModelChange)="setWhatsAppOutboxFilter($event)"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="PENDING">Pending</option>
+                    <option value="FAILED">Failed</option>
+                    <option value="SENT">Sent</option>
+                    <option value="SKIPPED">Skipped</option>
+                  </select>
+                </div>
+
+                @if (whatsappOutboxItems().length === 0) {
+                  <p class="text-xs text-muted" style="margin-top: 12px;">
+                    No WhatsApp outbox messages found for this filter.
+                  </p>
+                } @else {
+                  <div class="hw-queue-table-wrap">
+                    <table class="hw-queue-table">
+                      <thead>
+                        <tr>
+                          <th>Recipient</th>
+                          <th>Type</th>
+                          <th>Status</th>
+                          <th>Attempts</th>
+                          <th>Last Error</th>
+                          <th>Created</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (msg of whatsappOutboxItems(); track msg.id) {
+                          <tr>
+                            <td class="font-mono text-xs">+{{ msg.phone_digits }}</td>
+                            <td class="text-xs"><strong>{{ msg.message_type }}</strong></td>
+                            <td>
+                              <span class="hw-status-badge" [class]="'status-' + msg.status.toLowerCase()">
+                                {{ msg.status }}
+                              </span>
+                            </td>
+                            <td class="text-xs">{{ msg.retry_count }} / {{ msg.max_retries }}</td>
+                            <td class="text-xs text-muted">{{ msg.last_error || '—' }}</td>
+                            <td class="text-xs text-muted">{{ msg.created_at }}</td>
+                            <td>
+                              @if (msg.status === 'FAILED' || msg.status === 'PENDING') {
+                                <button
+                                  type="button"
+                                  class="btn btn-secondary btn-sm"
+                                  (click)="retryWhatsAppOutbox(msg.id)"
+                                  [disabled]="isRetryingOutbox()"
+                                >
+                                  Retry
+                                </button>
+                              } @else {
+                                <span class="text-xs text-muted">{{ msg.sent_at ? 'Delivered' : '—' }}</span>
+                              }
+                            </td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                }
               </div>
             </div>
           }
@@ -2295,6 +2659,396 @@ type SettingsTab =
             </div>
           }
 
+          <!-- TAB 6B: BACKUP & RECOVERY -->
+          @if (activeTab === 'backup') {
+            <div class="settings-grid maintenance-layout">
+              <!-- Hero Status Strip -->
+              <div class="apple-card hero-recovery-panel">
+                <div class="hero-recovery-main">
+                  <div class="hero-squircle-icon backup-hero-icon">
+                    <i class="ph ph-database"></i>
+                  </div>
+                  <div class="hero-recovery-content">
+                    <div class="system-title-row">
+                      <h2 class="hero-panel-heading">Backup &amp; Disaster Recovery</h2>
+                      @if (backupConfig(); as cfg) {
+                        <span
+                          class="system-status-pill"
+                          [class.pill-online]="cfg.last_backup_status === 'ok'"
+                          [class.pill-offline]="cfg.last_backup_status === 'error'"
+                        >
+                          <span
+                            class="status-pulse-dot"
+                            [class.dot-online]="cfg.last_backup_status === 'ok'"
+                            [class.dot-offline]="cfg.last_backup_status === 'error'"
+                          ></span>
+                          {{
+                            cfg.last_backup_status === 'ok'
+                              ? 'Last Backup Healthy'
+                              : cfg.last_backup_status === 'error'
+                                ? 'Last Backup Failed'
+                                : 'No Backup Recorded'
+                          }}
+                        </span>
+                      }
+                    </div>
+                    <p class="hero-panel-sub">
+                      @if (backupConfig(); as cfg) {
+                        @if (cfg.last_backup_at) {
+                          Last backup: <strong>{{ cfg.last_backup_at | date: 'medium' }}</strong>
+                          @if (cfg.last_backup_size_bytes !== null) {
+                            <span> · {{ formatBytes(cfg.last_backup_size_bytes) }}</span>
+                          }
+                        } @else {
+                          Create consistent online SQLite snapshots without interrupting live POS
+                          billing.
+                        }
+                      } @else {
+                        Loading backup status and snapshot history...
+                      }
+                    </p>
+                  </div>
+                </div>
+                <div class="hero-recovery-actions">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm pill-btn apple-action-pill"
+                    (click)="loadBackupOverview()"
+                    [disabled]="isLoadingBackups()"
+                  >
+                    <i class="ph ph-arrows-clockwise" [class.ph-spin]="isLoadingBackups()"></i>
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm pill-btn"
+                    (click)="createBackupNow()"
+                    [disabled]="isCreatingBackup()"
+                  >
+                    <i
+                      class="ph"
+                      [class.ph-floppy-disk]="!isCreatingBackup()"
+                      [class.ph-spinner]="isCreatingBackup()"
+                      [class.ph-spin]="isCreatingBackup()"
+                    ></i>
+                    <span>{{ isCreatingBackup() ? 'Creating...' : 'Create Backup Now' }}</span>
+                  </button>
+                </div>
+              </div>
+
+              @if (backupConfig()?.last_backup_status === 'error' && backupConfig()?.last_backup_error) {
+                <div class="backup-alert-banner backup-alert-error">
+                  <i class="ph ph-warning-circle"></i>
+                  <div>
+                    <strong>Last Automatic/Manual Backup Error:</strong>
+                    <span> {{ backupConfig()?.last_backup_error }}</span>
+                  </div>
+                </div>
+              }
+
+              @if (backupRestoreStaged(); as staged) {
+                <div class="backup-alert-banner backup-alert-warning">
+                  <i class="ph ph-arrow-clockwise"></i>
+                  <div>
+                    <strong>Restore Staged — Restart Required:</strong>
+                    <span>
+                      The database restore has been verified and staged. Restart the POS backend /
+                      desktop application to apply it.
+                      @if (staged.safety_backup) {
+                        Pre-restore safety snapshot saved as
+                        <code>{{ staged.safety_backup }}</code>.
+                      }
+                    </span>
+                  </div>
+                </div>
+              }
+
+              @if (backupError()) {
+                <div class="backup-alert-banner backup-alert-error">
+                  <i class="ph ph-warning-octagon"></i>
+                  <span>{{ backupError() }}</span>
+                </div>
+              }
+
+              <!-- Two-Column Grid: Automatic Backup Settings + Import & Validate/Restore -->
+              <div class="backup-two-col">
+                <!-- Automatic Backup Settings -->
+                <div class="panel-box apple-card">
+                  <div class="panel-header-row">
+                    <div class="panel-title-group">
+                      <div class="panel-icon-wrap icon-blue">
+                        <i class="ph ph-clock-clockwise"></i>
+                      </div>
+                      <div class="panel-title-text">
+                        <h2 class="heading-card">Automatic Backup Schedule</h2>
+                        <p class="panel-subtitle">
+                          Daily snapshots, destination folder, and retention policy.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    class="apple-channel-card"
+                    [class.is-enabled]="backupForm.auto_backup_enabled"
+                  >
+                    <div class="channel-card-left">
+                      <div
+                        class="channel-icon-disc"
+                        [class.active-disc]="backupForm.auto_backup_enabled"
+                      >
+                        <i class="ph ph-calendar-check"></i>
+                      </div>
+                      <div class="channel-card-meta">
+                        <div class="channel-title-row">
+                          <strong class="channel-title">Daily Automatic Backup</strong>
+                          <span
+                            class="channel-status-pill"
+                            [class.active-pill]="backupForm.auto_backup_enabled"
+                          >
+                            <span class="dot-indicator"></span>
+                            {{ backupForm.auto_backup_enabled ? 'ENABLED' : 'DISABLED' }}
+                          </span>
+                        </div>
+                        <p class="channel-desc">
+                          Automatically runs a WAL-safe SQLite backup once per day and before
+                          schema migrations.
+                        </p>
+                      </div>
+                    </div>
+                    <div class="apple-switch">
+                      <input
+                        type="checkbox"
+                        [checked]="backupForm.auto_backup_enabled"
+                        (change)="
+                          backupForm.auto_backup_enabled = $any($event.target).checked
+                        "
+                      />
+                      <span class="switch-slider"></span>
+                    </div>
+                  </div>
+
+                  <div class="form-group mt-3">
+                    <label class="form-label">Destination Directory</label>
+                    <input
+                      type="text"
+                      class="form-input"
+                      [(ngModel)]="backupForm.destination_dir"
+                      [placeholder]="
+                        backupConfig()?.resolved_destination_dir || 'Default app data backups folder'
+                      "
+                    />
+                    <span class="field-hint">
+                      Resolved path:
+                      <code>{{
+                        backupConfig()?.resolved_destination_dir || 'Default data_dir/backups'
+                      }}</code>
+                    </span>
+                  </div>
+
+                  <div class="form-group">
+                    <label class="form-label">Retention Count (snapshots to keep)</label>
+                    <input
+                      type="number"
+                      class="form-input"
+                      min="1"
+                      max="365"
+                      [(ngModel)]="backupForm.retention_count"
+                    />
+                    <span class="field-hint">
+                      Oldest backups beyond this count are automatically pruned.
+                    </span>
+                  </div>
+
+                  <div class="backup-card-footer">
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm"
+                      (click)="saveBackupConfig()"
+                      [disabled]="isSavingBackupConfig()"
+                    >
+                      <i class="ph ph-floppy-disk"></i>
+                      <span>{{
+                        isSavingBackupConfig() ? 'Saving...' : 'Save Backup Settings'
+                      }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Import & Validate / Restore Local File -->
+                <div class="panel-box apple-card">
+                  <div class="panel-header-row">
+                    <div class="panel-title-group">
+                      <div class="panel-icon-wrap icon-amber">
+                        <i class="ph ph-upload-simple"></i>
+                      </div>
+                      <div class="panel-title-text">
+                        <h2 class="heading-card">Import Local Snapshot</h2>
+                        <p class="panel-subtitle">
+                          Validate integrity or stage a restore from a local <code>.sqlite3</code>
+                          file.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <label class="backup-upload-dropzone">
+                    <input
+                      type="file"
+                      accept=".sqlite3,.sqlite,.db"
+                      class="sr-only"
+                      (change)="onBackupFileSelected($event)"
+                    />
+                    <i class="ph ph-file-sql upload-icon"></i>
+                    @if (selectedBackupFile(); as file) {
+                      <div class="upload-file-info">
+                        <strong>{{ file.name }}</strong>
+                        <span>{{ formatBytes(file.size) }} · Ready to validate or restore</span>
+                      </div>
+                    } @else {
+                      <div class="upload-file-info">
+                        <strong>Select a <code>.sqlite3</code> backup file</strong>
+                        <span>Click to browse local snapshot files for verification or restore</span>
+                      </div>
+                    }
+                  </label>
+
+                  <div class="backup-import-actions">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm apple-action-pill"
+                      [disabled]="!selectedBackupFile() || isVerifyingBackup()"
+                      (click)="verifySelectedFile()"
+                    >
+                      <i class="ph ph-seal-check"></i>
+                      <span>{{ isVerifyingBackup() ? 'Validating...' : 'Validate File' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm"
+                      [disabled]="!selectedBackupFile() || isRestoringBackup()"
+                      (click)="requestRestoreFromFile()"
+                    >
+                      <i class="ph ph-arrow-counter-clockwise"></i>
+                      <span>Restore from File...</span>
+                    </button>
+                  </div>
+
+                  @if (lastVerifyResult(); as vr) {
+                    <div
+                      class="backup-verify-result"
+                      [class.verify-ok]="vr.valid"
+                      [class.verify-fail]="!vr.valid"
+                    >
+                      <i
+                        class="ph"
+                        [class.ph-check-circle]="vr.valid"
+                        [class.ph-x-circle]="!vr.valid"
+                      ></i>
+                      <div class="verify-meta">
+                        <strong>{{ vr.targetLabel }}</strong>
+                        <span>
+                          Integrity: {{ vr.integrity_check }} · Tables verified:
+                          {{ vr.tables_verified.join(', ') || 'none' }}
+                        </span>
+                      </div>
+                    </div>
+                  }
+                </div>
+              </div>
+
+              <!-- Backup History List -->
+              <div class="panel-box apple-card full-width-panel">
+                <div class="panel-header-row">
+                  <div class="panel-title-group">
+                    <div class="panel-icon-wrap primary-icon-wrap">
+                      <i class="ph ph-clock-counter-clockwise"></i>
+                    </div>
+                    <div class="panel-title-text">
+                      <h2 class="heading-card">Backup History</h2>
+                      <p class="panel-subtitle">
+                        Local SQLite snapshots stored in
+                        <code>{{
+                          backupConfig()?.resolved_destination_dir || 'backups directory'
+                        }}</code>
+                      </p>
+                    </div>
+                  </div>
+                  <span class="panel-badge highlight-blue">
+                    {{ backupHistory().length }} Snapshot{{
+                      backupHistory().length === 1 ? '' : 's'
+                    }}
+                  </span>
+                </div>
+
+                @if (isLoadingBackups() && backupHistory().length === 0) {
+                  <div class="backup-empty-state">
+                    <i class="ph ph-spinner ph-spin"></i>
+                    <span>Loading backup history...</span>
+                  </div>
+                } @else if (backupHistory().length === 0) {
+                  <div class="backup-empty-state">
+                    <i class="ph ph-database"></i>
+                    <span>No backups found yet. Click "Create Backup Now" to create one.</span>
+                  </div>
+                } @else {
+                  <div class="backup-history-list">
+                    @for (entry of backupHistory(); track entry.name) {
+                      <div class="backup-history-row">
+                        <div class="backup-row-main">
+                          <div class="backup-row-icon">
+                            <i class="ph ph-file-archive"></i>
+                          </div>
+                          <div class="backup-row-meta">
+                            <div class="backup-row-title">
+                              <strong>{{ entry.name }}</strong>
+                              <span class="backup-reason-pill">{{ entry.reason || 'manual' }}</span>
+                            </div>
+                            <span class="backup-row-sub">
+                              {{ entry.created_at | date: 'medium' }} ·
+                              {{ formatBytes(entry.size_bytes) }}
+                            </span>
+                          </div>
+                        </div>
+                        <div class="backup-row-actions">
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-sm apple-action-pill"
+                            [disabled]="isVerifyingBackup()"
+                            (click)="verifyBackupByName(entry.name)"
+                            title="Run PRAGMA integrity_check on this snapshot"
+                          >
+                            <i class="ph ph-seal-check"></i>
+                            <span>Validate</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-sm apple-action-pill"
+                            (click)="downloadBackup(entry.name)"
+                            title="Download .sqlite3 snapshot"
+                          >
+                            <i class="ph ph-download-simple"></i>
+                            <span>Download</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-danger btn-sm"
+                            [disabled]="isRestoringBackup()"
+                            (click)="requestRestoreByName(entry.name)"
+                            title="Stage restore from this snapshot"
+                          >
+                            <i class="ph ph-arrow-counter-clockwise"></i>
+                            <span>Restore...</span>
+                          </button>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            </div>
+          }
+
           <!-- TAB 7: ADMIN SECURITY (CREDENTIALS & AUDIT GOVERNANCE) -->
           @if (activeTab === 'security') {
             <div class="settings-grid security-split-layout">
@@ -2532,6 +3286,20 @@ type SettingsTab =
           }
         </main>
       </div>
+
+      <!-- Confirmation Modal: Backup Restore -->
+      <app-confirm-modal
+        [isOpen]="confirmBackupRestoreOpen"
+        title="Restore Database Snapshot"
+        [message]="
+          'This will verify the selected snapshot, create an automatic pre-restore safety backup, and stage ' +
+          (pendingRestoreTarget?.label || 'the backup') +
+          ' to replace the live database on next restart. Are you sure you want to proceed?'
+        "
+        confirmText="Stage Database Restore"
+        (confirm)="confirmRestoreBackup()"
+        (cancel)="confirmBackupRestoreOpen = false; pendingRestoreTarget = null"
+      ></app-confirm-modal>
 
       <!-- Confirmation Modal: Factory Reset -->
       <app-confirm-modal
@@ -2876,6 +3644,10 @@ type SettingsTab =
         &[data-tab='maintenance'] .nav-btn-icon-box {
           background: rgba(14, 165, 233, 0.12);
           color: #0284c7;
+        }
+        &[data-tab='backup'] .nav-btn-icon-box {
+          background: rgba(16, 185, 129, 0.12);
+          color: #059669;
         }
         &[data-tab='security'] .nav-btn-icon-box {
           background: rgba(99, 102, 241, 0.12);
@@ -4541,6 +5313,234 @@ type SettingsTab =
         justify-content: flex-end;
         gap: 8px;
         flex-wrap: wrap;
+      }
+
+      /* Backup & Recovery Tab Styles */
+      .backup-hero-icon {
+        background: rgba(16, 185, 129, 0.14);
+        color: #059669;
+      }
+
+      .backup-two-col {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+      }
+
+      @media (max-width: 960px) {
+        .backup-two-col {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .backup-alert-banner {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 12px 16px;
+        border-radius: var(--radius-md);
+        font-size: 0.875rem;
+        border: 1px solid var(--color-border);
+
+        i {
+          font-size: 1.125rem;
+          flex-shrink: 0;
+          margin-top: 2px;
+        }
+      }
+
+      .backup-alert-error {
+        background: rgba(239, 68, 68, 0.08);
+        border-color: rgba(239, 68, 68, 0.3);
+        color: #dc2626;
+      }
+
+      .backup-alert-warning {
+        background: rgba(245, 158, 11, 0.1);
+        border-color: rgba(245, 158, 11, 0.35);
+        color: #d97706;
+      }
+
+      .backup-card-footer {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 16px;
+      }
+
+      .backup-upload-dropzone {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 18px;
+        border: 1.5px dashed var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-surface);
+        cursor: pointer;
+        transition: border-color 0.15s ease, background 0.15s ease;
+
+        &:hover {
+          border-color: var(--color-primary);
+        }
+
+        .upload-icon {
+          font-size: 1.75rem;
+          color: var(--color-primary);
+          flex-shrink: 0;
+        }
+
+        .upload-file-info {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
+
+          strong {
+            color: var(--color-text-primary);
+            font-size: 0.875rem;
+            word-break: break-all;
+          }
+
+          span {
+            color: var(--color-text-secondary);
+            font-size: 0.75rem;
+          }
+        }
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        border: 0;
+      }
+
+      .backup-import-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 14px;
+      }
+
+      .backup-verify-result {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        margin-top: 14px;
+        padding: 10px 14px;
+        border-radius: var(--radius-md);
+        font-size: 0.8125rem;
+
+        &.verify-ok {
+          background: rgba(16, 185, 129, 0.1);
+          color: #059669;
+        }
+
+        &.verify-fail {
+          background: rgba(239, 68, 68, 0.1);
+          color: #dc2626;
+        }
+
+        .verify-meta {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+      }
+
+      .backup-empty-state {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        padding: 32px 16px;
+        color: var(--color-text-muted);
+        font-size: 0.875rem;
+      }
+
+      .backup-history-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-top: 12px;
+      }
+
+      .backup-history-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 14px 16px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: var(--color-surface);
+      }
+
+      .backup-row-main {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      .backup-row-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(16, 185, 129, 0.12);
+        color: #059669;
+        font-size: 1.125rem;
+        flex-shrink: 0;
+      }
+
+      .backup-row-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .backup-row-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+
+        strong {
+          font-size: 0.875rem;
+          color: var(--color-text-primary);
+          word-break: break-all;
+        }
+      }
+
+      .backup-reason-pill {
+        font-size: 0.6875rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(14, 165, 233, 0.12);
+        color: #0284c7;
+      }
+
+      .backup-row-sub {
+        font-size: 0.75rem;
+        color: var(--color-text-secondary);
+      }
+
+      .backup-row-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
       }
 
       /* Maintenance & System Storage Tab Styles */
@@ -6817,6 +7817,111 @@ type SettingsTab =
         border-radius: var(--radius-md);
         padding: 18px 20px;
       }
+
+      .hw-filter-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 12px;
+      }
+
+      .hw-summary-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+      }
+
+      .hw-pill {
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--color-border-subtle);
+        background: var(--color-bone-light);
+      }
+
+      .hw-pill-pending {
+        color: #b45309;
+        border-color: rgba(245, 158, 11, 0.35);
+        background: rgba(245, 158, 11, 0.08);
+      }
+
+      .hw-pill-failed {
+        color: #b91c1c;
+        border-color: rgba(239, 68, 68, 0.35);
+        background: rgba(239, 68, 68, 0.08);
+      }
+
+      .hw-pill-ok {
+        color: #15803d;
+        border-color: rgba(34, 197, 94, 0.35);
+        background: rgba(34, 197, 94, 0.08);
+      }
+
+      .hw-pill-muted {
+        color: var(--color-text-muted);
+      }
+
+      .hw-queue-table-wrap {
+        margin-top: 14px;
+        overflow-x: auto;
+        border: 1px solid var(--color-border-subtle);
+        border-radius: var(--radius-md);
+      }
+
+      .hw-queue-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.82rem;
+      }
+
+      .hw-queue-table th,
+      .hw-queue-table td {
+        padding: 10px 12px;
+        text-align: left;
+        border-bottom: 1px solid var(--color-border-subtle);
+      }
+
+      .hw-queue-table th {
+        font-weight: 600;
+        font-size: 0.74rem;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--color-text-muted);
+        background: var(--color-bone-light);
+      }
+
+      .hw-status-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 700;
+      }
+
+      .hw-status-badge.status-pending {
+        background: rgba(245, 158, 11, 0.14);
+        color: #b45309;
+      }
+
+      .hw-status-badge.status-failed {
+        background: rgba(239, 68, 68, 0.14);
+        color: #b91c1c;
+      }
+
+      .hw-status-badge.status-printed,
+      .hw-status-badge.status-sent {
+        background: rgba(34, 197, 94, 0.14);
+        color: #15803d;
+      }
+
+      .hw-status-badge.status-skipped {
+        background: rgba(148, 163, 184, 0.2);
+        color: var(--color-text-muted);
+      }
     `,
   ],
 })
@@ -6967,6 +8072,7 @@ export class SettingsComponent implements OnInit {
   set activeTab(val: SettingsTab) {
     this._activeTab.set(val);
     if (val === 'maintenance') this.mock.refreshActivityHistory();
+    if (val === 'backup') this.loadBackupOverview();
   }
 
   setGstPreset(cgst: number, sgst: number): void {
@@ -7049,6 +8155,16 @@ export class SettingsComponent implements OnInit {
         'system maintenance health telemetry latency ping backend axum supabase database storage local cache audit logs microservice',
     },
     {
+      id: 'backup' as SettingsTab,
+      category: 'PLATFORM & SYSTEM',
+      label: 'Backup & Recovery',
+      icon: 'ph-database',
+      badge: 'SQLite',
+      adminOnly: true,
+      keywords:
+        'backup recovery restore sqlite database snapshot download verify validate retention schedule automatic import',
+    },
+    {
       id: 'security' as SettingsTab,
       category: 'PLATFORM & SYSTEM',
       label: 'Admin Security',
@@ -7100,6 +8216,13 @@ export class SettingsComponent implements OnInit {
 
   switchTab(tab: SettingsTab): void {
     this.activeTab = tab;
+    if (tab === 'printer') {
+      this.loadPrinterConfig();
+      this.loadSystemPrinters();
+      this.loadPrintQueue();
+    } else if (tab === 'whatsapp') {
+      this.loadWhatsAppOutbox();
+    }
   }
 
   confirmResetOpen = false;
@@ -7210,6 +8333,25 @@ export class SettingsComponent implements OnInit {
   availablePrinters = signal<SystemPrinterInfo[]>([]);
   isLoadingPrinters = signal<boolean>(false);
   isTestingPrint = signal<boolean>(false);
+  autoPrintKot = signal<boolean>(true);
+  autoPrintInvoice = signal<boolean>(true);
+  isSavingPrinterConfig = signal<boolean>(false);
+  printQueueItems = signal<PrintQueueItem[]>([]);
+  printQueueSummary = signal<PrintQueueSummary>({ pending: 0, failed: 0, printed: 0 });
+  isLoadingPrintQueue = signal<boolean>(false);
+  isRetryingPrintQueue = signal<boolean>(false);
+
+  // WhatsApp Outbox state
+  whatsappOutboxItems = signal<WhatsAppOutboxItem[]>([]);
+  whatsappOutboxSummary = signal<WhatsAppOutboxSummary>({
+    pending: 0,
+    sent: 0,
+    failed: 0,
+    skipped: 0,
+  });
+  whatsappOutboxFilter = signal<string>('');
+  isLoadingOutbox = signal<boolean>(false);
+  isRetryingOutbox = signal<boolean>(false);
 
   // Admin Security Password state
   showCurrentPwd = false;
@@ -7327,7 +8469,10 @@ export class SettingsComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadCurrentSettings();
+    this.loadPrinterConfig();
     this.loadSystemPrinters();
+    this.loadPrintQueue();
+    this.loadWhatsAppOutbox();
     this.checkSystemHealth();
     this.whatsAppBridge.startStatusPoller();
     this.route.queryParams.subscribe((params) => {
@@ -7355,20 +8500,96 @@ export class SettingsComponent implements OnInit {
 
   loadSystemPrinters(): void {
     this.isLoadingPrinters.set(true);
-    this.thermalPrinter.getSystemPrinters().subscribe({
-      next: (list) => {
-        this.availablePrinters.set(list);
-        this.isLoadingPrinters.set(false);
-        // Default to system default printer if not yet selected
-        if (!this.printerConfig().printerName) {
-          const def = list.find((p) => p.is_default);
-          if (def) {
-            this.thermalPrinter.saveConfig({ printerName: def.name });
+    this.http
+      .get<{ success: boolean; data: { printers: SystemPrinterInfo[] } }>(
+        `${environment.apiBaseUrl}/printers`,
+        { headers: this.getBackupHeaders() },
+      )
+      .pipe(
+        timeout(4000),
+        catchError(() => of(null)),
+      )
+      .subscribe((res) => {
+        const backendList = res?.data?.printers;
+        if (Array.isArray(backendList)) {
+          this.availablePrinters.set(backendList);
+          this.isLoadingPrinters.set(false);
+          if (!this.printerConfig().printerName) {
+            const def = backendList.find((p) => p.is_default);
+            if (def) {
+              this.thermalPrinter.saveConfig({ printerName: def.name });
+            }
           }
+          return;
         }
-      },
-      error: () => this.isLoadingPrinters.set(false),
-    });
+        this.thermalPrinter.getSystemPrinters().subscribe({
+          next: (list) => {
+            this.availablePrinters.set(list);
+            this.isLoadingPrinters.set(false);
+            if (!this.printerConfig().printerName) {
+              const def = list.find((p) => p.is_default);
+              if (def) {
+                this.thermalPrinter.saveConfig({ printerName: def.name });
+              }
+            }
+          },
+          error: () => this.isLoadingPrinters.set(false),
+        });
+      });
+  }
+
+  loadPrinterConfig(): void {
+    this.http
+      .get<{ success: boolean; data: BackendPrinterConfig }>(
+        `${environment.apiBaseUrl}/printers/config`,
+        { headers: this.getBackupHeaders() },
+      )
+      .pipe(
+        timeout(4000),
+        catchError(() => of(null)),
+      )
+      .subscribe((res) => {
+        const cfg = res?.data;
+        if (!cfg) return;
+        this.autoPrintKot.set(cfg.auto_print_kot);
+        this.autoPrintInvoice.set(cfg.auto_print_invoice);
+        this.thermalPrinter.saveConfig({
+          target: cfg.target === 'NETWORK' ? 'NETWORK' : 'WINDOWS',
+          printerName: cfg.printer_name || '',
+          networkAddress: cfg.network_address || '',
+          paperWidth: cfg.paper_width_mm === 58 ? '58mm' : '80mm',
+        });
+      });
+  }
+
+  savePrinterConfigToBackend(): void {
+    const cfg = this.printerConfig();
+    this.isSavingPrinterConfig.set(true);
+    this.http
+      .post<{ success: boolean; data: BackendPrinterConfig }>(
+        `${environment.apiBaseUrl}/printers/config`,
+        {
+          target: cfg.target === 'NETWORK' ? 'NETWORK' : 'WINDOWS',
+          printer_name: cfg.printerName || null,
+          network_address: cfg.networkAddress || null,
+          paper_width_mm: cfg.paperWidth === '58mm' ? 58 : 80,
+          auto_print_kot: this.autoPrintKot(),
+          auto_print_invoice: this.autoPrintInvoice(),
+        },
+        { headers: this.getBackupHeaders('application/json') },
+      )
+      .subscribe({
+        next: () => {
+          this.isSavingPrinterConfig.set(false);
+          this.toastService.success('Default printer configuration saved');
+        },
+        error: (err) => {
+          this.isSavingPrinterConfig.set(false);
+          this.toastService.error(
+            this.extractBackupError(err, 'Failed to save printer configuration'),
+          );
+        },
+      });
   }
 
   updatePrinterConfig(field: keyof EscPosPrinterConfig, value: any): void {
@@ -7377,20 +8598,172 @@ export class SettingsComponent implements OnInit {
 
   testThermalPrint(): void {
     this.isTestingPrint.set(true);
-    this.thermalPrinter.testPrint(this.profile.name).subscribe({
-      next: (res) => {
-        this.isTestingPrint.set(false);
-        if (res.success) {
-          this.toastService.success(`Test receipt sent to printer: ${res.message}`);
-        } else {
-          this.toastService.warning(`Printer response: ${res.message}`);
+    const cfg = this.printerConfig();
+    this.http
+      .post<{
+        success: boolean;
+        data: {
+          printed: boolean;
+          queued?: boolean;
+          job_id?: string;
+          bytes_written?: number;
+          error?: string;
+        };
+      }>(
+        `${environment.apiBaseUrl}/printers/test`,
+        {
+          target: cfg.target === 'NETWORK' ? 'NETWORK' : 'WINDOWS',
+          printer_name: cfg.printerName || null,
+          network_address: cfg.networkAddress || null,
+          paper_width_mm: cfg.paperWidth === '58mm' ? 58 : 80,
+        },
+        { headers: this.getBackupHeaders('application/json') },
+      )
+      .pipe(
+        timeout(6000),
+        catchError(() => of(null)),
+      )
+      .subscribe((res) => {
+        if (res?.data) {
+          this.isTestingPrint.set(false);
+          this.loadPrintQueue();
+          if (res.data.printed) {
+            this.toastService.success(
+              `Test receipt printed (${res.data.bytes_written ?? 0} bytes)`,
+            );
+          } else {
+            this.toastService.warning(
+              `Test print queued for retry: ${res.data.error || 'Printer offline'}`,
+            );
+          }
+          return;
         }
-      },
-      error: (err) => {
-        this.isTestingPrint.set(false);
-        this.toastService.error(`Could not reach thermal printer: ${err?.message || 'Error'}`);
-      },
-    });
+        this.thermalPrinter.testPrint(this.profile.name).subscribe({
+          next: (fallback) => {
+            this.isTestingPrint.set(false);
+            if (fallback.success) {
+              this.toastService.success(`Test receipt sent to printer: ${fallback.message}`);
+            } else {
+              this.toastService.warning(`Printer response: ${fallback.message}`);
+            }
+          },
+          error: (err) => {
+            this.isTestingPrint.set(false);
+            this.toastService.error(
+              `Could not reach thermal printer: ${err?.message || 'Error'}`,
+            );
+          },
+        });
+      });
+  }
+
+  loadPrintQueue(): void {
+    this.isLoadingPrintQueue.set(true);
+    this.http
+      .get<{
+        success: boolean;
+        data: { items: PrintQueueItem[]; summary: PrintQueueSummary };
+      }>(`${environment.apiBaseUrl}/printers/queue`, {
+        headers: this.getBackupHeaders(),
+      })
+      .pipe(
+        timeout(5000),
+        catchError(() => of(null)),
+      )
+      .subscribe((res) => {
+        this.isLoadingPrintQueue.set(false);
+        if (res?.data) {
+          this.printQueueItems.set(res.data.items || []);
+          this.printQueueSummary.set(
+            res.data.summary || { pending: 0, failed: 0, printed: 0 },
+          );
+        }
+      });
+  }
+
+  retryPrintQueue(id?: string): void {
+    this.isRetryingPrintQueue.set(true);
+    this.http
+      .post<{
+        success: boolean;
+        data: { attempted: number; printed: number; failed: number };
+      }>(
+        `${environment.apiBaseUrl}/printers/queue/retry`,
+        id ? { id } : {},
+        { headers: this.getBackupHeaders('application/json') },
+      )
+      .subscribe({
+        next: (res) => {
+          this.isRetryingPrintQueue.set(false);
+          const d = res?.data;
+          if (d) {
+            this.toastService.info(
+              `Print retry: ${d.printed} printed, ${d.failed} failed (of ${d.attempted})`,
+            );
+          }
+          this.loadPrintQueue();
+        },
+        error: (err) => {
+          this.isRetryingPrintQueue.set(false);
+          this.toastService.error(this.extractBackupError(err, 'Failed to retry print queue'));
+        },
+      });
+  }
+
+  loadWhatsAppOutbox(): void {
+    this.isLoadingOutbox.set(true);
+    const status = this.whatsappOutboxFilter();
+    const qs = status ? `?status=${encodeURIComponent(status)}&limit=50` : '?limit=50';
+    this.http
+      .get<{
+        success: boolean;
+        data: { items: WhatsAppOutboxItem[]; summary: WhatsAppOutboxSummary };
+      }>(`${environment.apiBaseUrl}/whatsapp/outbox${qs}`, {
+        headers: this.getBackupHeaders(),
+      })
+      .pipe(
+        timeout(5000),
+        catchError(() => of(null)),
+      )
+      .subscribe((res) => {
+        this.isLoadingOutbox.set(false);
+        if (res?.data) {
+          this.whatsappOutboxItems.set(res.data.items || []);
+          this.whatsappOutboxSummary.set(
+            res.data.summary || { pending: 0, sent: 0, failed: 0, skipped: 0 },
+          );
+        }
+      });
+  }
+
+  setWhatsAppOutboxFilter(status: string): void {
+    this.whatsappOutboxFilter.set(status || '');
+    this.loadWhatsAppOutbox();
+  }
+
+  retryWhatsAppOutbox(id?: string): void {
+    this.isRetryingOutbox.set(true);
+    this.http
+      .post<{ success: boolean; data: { reset: number } }>(
+        `${environment.apiBaseUrl}/whatsapp/outbox/retry`,
+        id ? { id } : {},
+        { headers: this.getBackupHeaders('application/json') },
+      )
+      .subscribe({
+        next: (res) => {
+          this.isRetryingOutbox.set(false);
+          this.toastService.success(
+            `Queued ${res?.data?.reset ?? 0} WhatsApp message(s) for immediate retry`,
+          );
+          this.loadWhatsAppOutbox();
+        },
+        error: (err) => {
+          this.isRetryingOutbox.set(false);
+          this.toastService.error(
+            this.extractBackupError(err, 'Failed to retry WhatsApp outbox'),
+          );
+        },
+      });
   }
 
   private loadCurrentSettings(customRes?: Restaurant | null): void {
@@ -7782,6 +9155,311 @@ export class SettingsComponent implements OnInit {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     this.toastService.success(`Exported ${logs.length} audit log entries.`);
+  }
+
+  backupConfig = signal<BackupConfig | null>(null);
+  backupHistory = signal<BackupEntry[]>([]);
+  isLoadingBackups = signal(false);
+  isCreatingBackup = signal(false);
+  isSavingBackupConfig = signal(false);
+  isVerifyingBackup = signal(false);
+  isRestoringBackup = signal(false);
+  backupError = signal<string | null>(null);
+  lastVerifyResult = signal<BackupVerifyResult | null>(null);
+  selectedBackupFile = signal<File | null>(null);
+  backupRestoreStaged = signal<{
+    staged: boolean;
+    restart_required: boolean;
+    safety_backup: string | null;
+  } | null>(null);
+
+  backupForm = {
+    auto_backup_enabled: true,
+    destination_dir: '',
+    retention_count: 14,
+  };
+
+  confirmBackupRestoreOpen = false;
+  pendingRestoreTarget: { name?: string; file?: File; label: string } | null = null;
+
+  private getBackupHeaders(contentType?: string): HttpHeaders {
+    const token =
+      localStorage.getItem('sb-access-token') || localStorage.getItem('supabase_auth_token') || '';
+    let headers = new HttpHeaders(token ? { Authorization: `Bearer ${token}` } : {});
+    if (contentType) {
+      headers = headers.set('Content-Type', contentType);
+    }
+    return headers;
+  }
+
+  private extractBackupError(err: any, fallback: string): string {
+    return (
+      err?.error?.error?.message ||
+      err?.error?.message ||
+      err?.message ||
+      fallback
+    );
+  }
+
+  loadBackupOverview(): void {
+    this.isLoadingBackups.set(true);
+    this.backupError.set(null);
+    this.http
+      .get<{ success: boolean; data: { config: BackupConfig; backups: BackupEntry[] } }>(
+        `${environment.apiBaseUrl}/backups`,
+        { headers: this.getBackupHeaders() },
+      )
+      .subscribe({
+        next: (res) => {
+          const data = res?.data;
+          if (data?.config) {
+            this.backupConfig.set(data.config);
+            this.backupForm = {
+              auto_backup_enabled: data.config.auto_backup_enabled,
+              destination_dir: data.config.destination_dir || '',
+              retention_count: data.config.retention_count || 14,
+            };
+          }
+          this.backupHistory.set(data?.backups || []);
+          this.isLoadingBackups.set(false);
+        },
+        error: (err) => {
+          this.isLoadingBackups.set(false);
+          this.backupError.set(
+            this.extractBackupError(err, 'Failed to load backup status from local POS backend.'),
+          );
+        },
+      });
+  }
+
+  createBackupNow(): void {
+    this.isCreatingBackup.set(true);
+    this.backupError.set(null);
+    this.http
+      .post<{
+        success: boolean;
+        data: BackupEntry & { integrity_ok: boolean };
+      }>(
+        `${environment.apiBaseUrl}/backups`,
+        { reason: 'manual' },
+        { headers: this.getBackupHeaders('application/json') },
+      )
+      .subscribe({
+        next: (res) => {
+          this.isCreatingBackup.set(false);
+          const created = res?.data;
+          this.toastService.success(
+            created
+              ? `Backup created: ${created.name} (${this.formatBytes(created.size_bytes)})`
+              : 'Backup created successfully.',
+          );
+          this.loadBackupOverview();
+        },
+        error: (err) => {
+          this.isCreatingBackup.set(false);
+          const msg = this.extractBackupError(err, 'Failed to create backup.');
+          this.backupError.set(msg);
+          this.toastService.error(msg);
+        },
+      });
+  }
+
+  saveBackupConfig(): void {
+    this.isSavingBackupConfig.set(true);
+    this.backupError.set(null);
+    const trimmedDest = this.backupForm.destination_dir.trim();
+    const retention = Math.max(1, Math.min(365, Number(this.backupForm.retention_count) || 14));
+    this.http
+      .post<{ success: boolean; data: BackupConfig }>(
+        `${environment.apiBaseUrl}/backups/config`,
+        {
+          auto_backup_enabled: Boolean(this.backupForm.auto_backup_enabled),
+          destination_dir: trimmedDest ? trimmedDest : null,
+          retention_count: retention,
+        },
+        { headers: this.getBackupHeaders('application/json') },
+      )
+      .subscribe({
+        next: (res) => {
+          this.isSavingBackupConfig.set(false);
+          if (res?.data) {
+            this.backupConfig.set(res.data);
+            this.backupForm.retention_count = res.data.retention_count;
+          }
+          this.toastService.success('Automatic backup settings saved.');
+          this.loadBackupOverview();
+        },
+        error: (err) => {
+          this.isSavingBackupConfig.set(false);
+          const msg = this.extractBackupError(err, 'Failed to save backup configuration.');
+          this.backupError.set(msg);
+          this.toastService.error(msg);
+        },
+      });
+  }
+
+  downloadBackup(name: string): void {
+    this.http
+      .get(`${environment.apiBaseUrl}/backups/${encodeURIComponent(name)}/download`, {
+        headers: this.getBackupHeaders(),
+        responseType: 'blob',
+      })
+      .subscribe({
+        next: (blob) => {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = name;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          this.toastService.success(`Downloaded ${name}`);
+        },
+        error: (err) => {
+          this.toastService.error(this.extractBackupError(err, `Failed to download ${name}.`));
+        },
+      });
+  }
+
+  verifyBackupByName(name: string): void {
+    this.runBackupVerify({ name }, name);
+  }
+
+  onBackupFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0] || null;
+    this.selectedBackupFile.set(file);
+    this.lastVerifyResult.set(null);
+  }
+
+  async verifySelectedFile(): Promise<void> {
+    const file = this.selectedBackupFile();
+    if (!file) return;
+    try {
+      const buffer = await file.arrayBuffer();
+      this.runBackupVerify(buffer, file.name, 'application/octet-stream');
+    } catch {
+      this.toastService.error('Could not read the selected file.');
+    }
+  }
+
+  private runBackupVerify(
+    body: { name: string } | ArrayBuffer,
+    targetLabel: string,
+    contentType = 'application/json',
+  ): void {
+    this.isVerifyingBackup.set(true);
+    this.backupError.set(null);
+    this.http
+      .post<{
+        success: boolean;
+        data: { valid: boolean; integrity_check: string; tables_verified: string[] };
+      }>(`${environment.apiBaseUrl}/backups/verify`, body, {
+        headers: this.getBackupHeaders(contentType),
+      })
+      .subscribe({
+        next: (res) => {
+          this.isVerifyingBackup.set(false);
+          const d = res?.data;
+          this.lastVerifyResult.set({
+            valid: Boolean(d?.valid),
+            integrity_check: d?.integrity_check || 'ok',
+            tables_verified: d?.tables_verified || [],
+            targetLabel,
+          });
+          if (d?.valid) {
+            this.toastService.success(`Verified ${targetLabel}: integrity ${d.integrity_check}`);
+          } else {
+            this.toastService.error(`Verification failed for ${targetLabel}.`);
+          }
+        },
+        error: (err) => {
+          this.isVerifyingBackup.set(false);
+          const msg = this.extractBackupError(err, `Validation failed for ${targetLabel}.`);
+          this.lastVerifyResult.set({
+            valid: false,
+            integrity_check: msg,
+            tables_verified: [],
+            targetLabel,
+          });
+          this.toastService.error(msg);
+        },
+      });
+  }
+
+  requestRestoreByName(name: string): void {
+    this.pendingRestoreTarget = { name, label: name };
+    this.confirmBackupRestoreOpen = true;
+  }
+
+  requestRestoreFromFile(): void {
+    const file = this.selectedBackupFile();
+    if (!file) return;
+    this.pendingRestoreTarget = { file, label: file.name };
+    this.confirmBackupRestoreOpen = true;
+  }
+
+  async confirmRestoreBackup(): Promise<void> {
+    const target = this.pendingRestoreTarget;
+    this.confirmBackupRestoreOpen = false;
+    this.pendingRestoreTarget = null;
+    if (!target) return;
+
+    this.isRestoringBackup.set(true);
+    this.backupError.set(null);
+
+    let body: { name: string } | ArrayBuffer;
+    let contentType = 'application/json';
+    if (target.file) {
+      try {
+        body = await target.file.arrayBuffer();
+        contentType = 'application/octet-stream';
+      } catch {
+        this.isRestoringBackup.set(false);
+        this.toastService.error('Could not read the selected backup file.');
+        return;
+      }
+    } else if (target.name) {
+      body = { name: target.name };
+    } else {
+      this.isRestoringBackup.set(false);
+      return;
+    }
+
+    this.http
+      .post<{
+        success: boolean;
+        data: { staged: boolean; restart_required: boolean; safety_backup: string | null };
+      }>(`${environment.apiBaseUrl}/backups/restore`, body, {
+        headers: this.getBackupHeaders(contentType),
+      })
+      .subscribe({
+        next: (res) => {
+          this.isRestoringBackup.set(false);
+          if (res?.data) {
+            this.backupRestoreStaged.set(res.data);
+          }
+          this.toastService.success(
+            `Restore staged for ${target.label}. Restart the application to apply.`,
+          );
+          this.loadBackupOverview();
+        },
+        error: (err) => {
+          this.isRestoringBackup.set(false);
+          const msg = this.extractBackupError(err, `Failed to restore ${target.label}.`);
+          this.backupError.set(msg);
+          this.toastService.error(msg);
+        },
+      });
+  }
+
+  formatBytes(bytes: number | null | undefined): string {
+    if (bytes === null || bytes === undefined || Number.isNaN(bytes)) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
 
   executeDataReset(): void {

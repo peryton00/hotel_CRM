@@ -4,10 +4,22 @@ pub struct InventoryService;
 
 impl InventoryService {
     /// Normalize measurement units for conversion:
-    /// Supported: kg <-> g, l <-> ml, pieces/pcs
+    /// Supported: kg <-> g, l <-> ml, pcs/pieces
     pub fn convert_quantity(qty: f64, from_unit: &str, to_unit: &str) -> Result<f64, AppError> {
-        let from = from_unit.trim().to_lowercase();
-        let to = to_unit.trim().to_lowercase();
+        let normalize = |u: &str| -> String {
+            match u.trim().to_lowercase().as_str() {
+                "pcs" | "pc" | "piece" | "pieces" => "pcs".to_string(),
+                "l" | "liter" | "litre" | "liters" | "litres" => "l".to_string(),
+                "ml" | "milliliter" | "millilitre" | "milliliters" | "millilitres" => {
+                    "ml".to_string()
+                }
+                "kg" | "kilogram" | "kilograms" => "kg".to_string(),
+                "g" | "gm" | "gms" | "gram" | "grams" => "g".to_string(),
+                other => other.to_string(),
+            }
+        };
+        let from = normalize(from_unit);
+        let to = normalize(to_unit);
 
         if from == to {
             return Ok(qty);
@@ -16,8 +28,8 @@ impl InventoryService {
         match (from.as_str(), to.as_str()) {
             ("kg", "g") => Ok(qty * 1000.0),
             ("g", "kg") => Ok(qty / 1000.0),
-            ("l", "ml") | ("liter", "ml") | ("litre", "ml") => Ok(qty * 1000.0),
-            ("ml", "l") | ("ml", "liter") | ("ml", "litre") => Ok(qty / 1000.0),
+            ("l", "ml") => Ok(qty * 1000.0),
+            ("ml", "l") => Ok(qty / 1000.0),
             _ => Err(AppError::BadRequest(format!(
                 "Incompatible unit conversion from '{}' to '{}'",
                 from_unit, to_unit

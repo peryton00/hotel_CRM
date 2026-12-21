@@ -2,6 +2,7 @@ import { Component, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RestaurantDataService } from '../../../data-access/services/restaurant-data.service';
+import { ApiClientService } from '../../../data-access/api/api-client.service';
 import { STAFF_REPO } from '../../../data-access/repositories';
 import { StaffMember, StaffRole } from '../../../core/models/staff.model';
 import {
@@ -15,6 +16,32 @@ import { ToastService } from '../../../core/services/toast.service';
 import { CurrencyInrPipe } from '../../../shared/pipes/currency-inr.pipe';
 import { SkeletonLoaderComponent } from '../../../shared/components/loading/skeleton-loader.component';
 import { EmptyStateComponent } from '../../../shared/components/empty-state/empty-state.component';
+
+interface PayrollEntryDto {
+  id: string;
+  restaurant_id: string;
+  staff_id: string;
+  entry_type: 'ADVANCE' | 'DEDUCTION' | 'SALARY_PAYMENT' | 'BONUS';
+  amount_paise: number;
+  payroll_month: string;
+  payment_method?: string | null;
+  notes?: string | null;
+  recorded_by_staff_id?: string | null;
+  created_at: string;
+}
+
+interface StaffPayrollSummaryDto {
+  staff_id: string;
+  staff_name: string;
+  monthly_salary_paise: number;
+  month: string;
+  total_advances_paise: number;
+  total_deductions_paise: number;
+  total_bonuses_paise: number;
+  total_paid_paise: number;
+  net_payable_paise: number;
+  entries: PayrollEntryDto[];
+}
 
 @Component({
   selector: 'app-staff-list',
@@ -871,6 +898,99 @@ import { EmptyStateComponent } from '../../../shared/components/empty-state/empt
                   </div>
                 }
               </div>
+            </div>
+
+            <!-- 5. Payroll: Advances, Deductions & Salary Payment -->
+            <div class="panel-card">
+              <div class="calendar-header-bar">
+                <h3 class="panel-card-title">
+                  <i class="ph ph-wallet"></i> Payroll &amp; Advances ({{ panelMonth() }})
+                </h3>
+              </div>
+
+              @if (panelPayroll(); as pr) {
+                <div class="panel-kpi-grid" style="margin-bottom: 12px;">
+                  <div class="panel-kpi-item">
+                    <span class="kpi-sub-label">Advances</span>
+                    <strong class="kpi-val">{{ pr.total_advances_paise / 100 | currencyInr }}</strong>
+                  </div>
+                  <div class="panel-kpi-item">
+                    <span class="kpi-sub-label">Deductions</span>
+                    <strong class="kpi-val">{{ pr.total_deductions_paise / 100 | currencyInr }}</strong>
+                  </div>
+                  <div class="panel-kpi-item">
+                    <span class="kpi-sub-label">Paid</span>
+                    <strong class="kpi-val">{{ pr.total_paid_paise / 100 | currencyInr }}</strong>
+                  </div>
+                  <div class="panel-kpi-item highlight">
+                    <span class="kpi-sub-label">Net Payable</span>
+                    <strong class="kpi-val green">{{ pr.net_payable_paise / 100 | currencyInr }}</strong>
+                  </div>
+                </div>
+              }
+
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;">
+                <select class="form-select" [(ngModel)]="payrollForm.entry_type">
+                  <option value="ADVANCE">Advance</option>
+                  <option value="DEDUCTION">Deduction</option>
+                  <option value="BONUS">Bonus</option>
+                  <option value="SALARY_PAYMENT">Salary Payment</option>
+                </select>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  class="form-input"
+                  placeholder="Amount (₹)"
+                  [(ngModel)]="payrollForm.amountRupees"
+                />
+                <select class="form-select" [(ngModel)]="payrollForm.payment_method">
+                  <option value="CASH">Cash</option>
+                  <option value="BANK_TRANSFER">Bank Transfer</option>
+                  <option value="UPI">UPI</option>
+                </select>
+                <input
+                  type="text"
+                  class="form-input"
+                  placeholder="Notes (optional)"
+                  [(ngModel)]="payrollForm.notes"
+                />
+              </div>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                style="width: 100%; margin-bottom: 12px;"
+                [disabled]="isSavingPayroll()"
+                (click)="submitPayrollEntry(pStaff.id)"
+              >
+                <i class="ph ph-plus-circle"></i>
+                <span>{{ isSavingPayroll() ? 'Recording...' : 'Record Payroll Entry' }}</span>
+              </button>
+
+              @if (panelPayroll()?.entries?.length) {
+                <div style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto;">
+                  @for (entry of panelPayroll()!.entries; track entry.id) {
+                    <div
+                      style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,0.03); font-size: 0.78rem;"
+                    >
+                      <div>
+                        <strong>{{ entry.entry_type }}</strong>
+                        @if (entry.notes) {
+                          <span class="text-muted"> · {{ entry.notes }}</span>
+                        }
+                        <div class="text-muted" style="font-size: 0.7rem;">
+                          {{ entry.payment_method || 'CASH' }} · {{ entry.created_at | date: 'shortDate' }}
+                        </div>
+                      </div>
+                      <strong>{{ entry.amount_paise / 100 | currencyInr }}</strong>
+                    </div>
+                  }
+                </div>
+              } @else {
+                <p class="text-muted" style="font-size: 0.78rem; margin: 0;">
+                  No payroll entries for {{ panelMonth() }}.
+                </p>
+              }
             </div>
           </div>
 
@@ -3316,6 +3436,7 @@ import { EmptyStateComponent } from '../../../shared/components/empty-state/empt
 export class StaffListComponent {
   auth = inject(AdminAuthService);
   private dataService = inject(RestaurantDataService);
+  private api = inject(ApiClientService);
   private staffRepo = inject(STAFF_REPO);
   private toastService = inject(ToastService);
 
@@ -3736,6 +3857,7 @@ export class StaffListComponent {
     this.selectedPanelDate.set(new Date().toISOString().slice(0, 10));
     this.dataService.loadStaffAttendance(this.panelMonth());
     this.dataService.loadStaffPerformance(this.panelMonth());
+    this.loadStaffPayroll(member.id, this.panelMonth());
   }
 
   openSidePanelById(id: string): void {
@@ -3745,6 +3867,7 @@ export class StaffListComponent {
 
   closeSidePanel(): void {
     this.selectedPanelStaff.set(null);
+    this.panelPayroll.set(null);
   }
 
   prevPanelMonth(): void {
@@ -3759,6 +3882,8 @@ export class StaffListComponent {
     this.panelMonth.set(newMonth);
     this.dataService.loadStaffAttendance(newMonth);
     this.dataService.loadStaffPerformance(newMonth);
+    const st = this.selectedPanelStaff();
+    if (st) this.loadStaffPayroll(st.id, newMonth);
   }
 
   nextPanelMonth(): void {
@@ -3773,6 +3898,8 @@ export class StaffListComponent {
     this.panelMonth.set(newMonth);
     this.dataService.loadStaffAttendance(newMonth);
     this.dataService.loadStaffPerformance(newMonth);
+    const st = this.selectedPanelStaff();
+    if (st) this.loadStaffPayroll(st.id, newMonth);
   }
 
   onUpdateStaffCycle(member: StaffMember, startDayVal: any): void {
@@ -4236,5 +4363,60 @@ export class StaffListComponent {
       this.showEditModal = false;
       this.showResetModal = false;
     }
+  }
+
+  // =========================================================================
+  // Phase 8: Staff Payroll (Advances, Deductions, Bonus, Salary Payment)
+  // =========================================================================
+  readonly panelPayroll = signal<StaffPayrollSummaryDto | null>(null);
+  readonly isSavingPayroll = signal<boolean>(false);
+  payrollForm: {
+    entry_type: 'ADVANCE' | 'DEDUCTION' | 'SALARY_PAYMENT' | 'BONUS';
+    amountRupees: number;
+    payment_method: string;
+    notes: string;
+  } = {
+    entry_type: 'ADVANCE',
+    amountRupees: 0,
+    payment_method: 'CASH',
+    notes: '',
+  };
+
+  loadStaffPayroll(staffId: string, month: string): void {
+    this.api.get<StaffPayrollSummaryDto>(`/staff/${staffId}/payroll`, { month }).subscribe({
+      next: (summary) => this.panelPayroll.set(summary),
+      error: () => this.panelPayroll.set(null),
+    });
+  }
+
+  submitPayrollEntry(staffId: string): void {
+    const amountPaise = Math.round((this.payrollForm.amountRupees || 0) * 100);
+    if (amountPaise <= 0) {
+      this.toastService.error('Enter a positive amount');
+      return;
+    }
+    this.isSavingPayroll.set(true);
+    const month = this.panelMonth();
+    this.api
+      .post<PayrollEntryDto>(`/staff/${staffId}/payroll`, {
+        entry_type: this.payrollForm.entry_type,
+        amount_paise: amountPaise,
+        payroll_month: month,
+        payment_method: this.payrollForm.payment_method,
+        notes: this.payrollForm.notes.trim() || null,
+      })
+      .subscribe({
+        next: () => {
+          this.isSavingPayroll.set(false);
+          this.payrollForm.amountRupees = 0;
+          this.payrollForm.notes = '';
+          this.toastService.success('Payroll entry recorded');
+          this.loadStaffPayroll(staffId, month);
+        },
+        error: (err) => {
+          this.isSavingPayroll.set(false);
+          this.toastService.error(err?.message || 'Failed to record payroll entry');
+        },
+      });
   }
 }

@@ -1,3 +1,4 @@
+import { groupOrdersIntoSessions } from '../../../core/models/order-session';
 import { Component, inject, computed, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, ActivatedRoute, Router } from '@angular/router';
@@ -253,7 +254,7 @@ import { ThermalReceiptModalComponent } from '../../../shared/components/thermal
                 </div>
                 @if (ord.discountAmount > 0) {
                   <div class="sum-row discount">
-                    <span>Applied Coupon ({{ ord.appliedCouponCode }})</span>
+                    <span>{{ ord.appliedCouponCode ? 'Applied Coupon (' + ord.appliedCouponCode + ')' : 'Discount' }}</span>
                     <span>-{{ ord.discountAmount | currencyInr }}</span>
                   </div>
                 }
@@ -265,6 +266,18 @@ import { ThermalReceiptModalComponent } from '../../../shared/components/thermal
                   <span>SGST ({{ getOrderSgstRate(ord) }}%)</span>
                   <span>{{ ord.sgstAmount | currencyInr }}</span>
                 </div>
+                @if (ord.serviceChargeAmount) {
+                  <div class="sum-row">
+                    <span>Service Charge</span>
+                    <span>{{ ord.serviceChargeAmount | currencyInr }}</span>
+                  </div>
+                }
+                @if (orderRounding(ord)) {
+                  <div class="sum-row">
+                    <span>Round Off</span>
+                    <span>{{ orderRounding(ord) | currencyInr }}</span>
+                  </div>
+                }
                 <div class="sum-row total">
                   <span>Final Total</span>
                   <span class="total-amount">{{ ord.totalAmount | currencyInr }}</span>
@@ -853,8 +866,8 @@ import { ThermalReceiptModalComponent } from '../../../shared/components/thermal
                     <i class="ph ph-lock-key"></i>
                     <input
                       id="adminDetailPassword"
-                      type="password"
-                      class="form-input"
+                      [type]="showAdminPassword() ? 'text' : 'password'"
+                      class="form-input has-password-toggle"
                       placeholder="Enter admin password or PIN..."
                       [value]="adminPasswordInput()"
                       (input)="adminPasswordInput.set($any($event.target).value)"
@@ -862,6 +875,18 @@ import { ThermalReceiptModalComponent } from '../../../shared/components/thermal
                       autocomplete="current-password"
                       autofocus
                     />
+                    <button
+                      type="button"
+                      class="password-toggle-btn"
+                      (click)="showAdminPassword.set(!showAdminPassword())"
+                      [attr.aria-label]="showAdminPassword() ? 'Hide password' : 'Show password'"
+                    >
+                      <i
+                        class="ph"
+                        [class.ph-eye]="!showAdminPassword()"
+                        [class.ph-eye-slash]="showAdminPassword()"
+                      ></i>
+                    </button>
                   </div>
                   <span class="hint-text"
                     >Staff/Manager PIN: <strong>1234</strong> or password
@@ -973,8 +998,8 @@ import { ThermalReceiptModalComponent } from '../../../shared/components/thermal
                     <i class="ph ph-lock-key"></i>
                     <input
                       id="detailServerAdminPassword"
-                      type="password"
-                      class="form-input"
+                      [type]="showServerAdminPassword() ? 'text' : 'password'"
+                      class="form-input has-password-toggle"
                       placeholder="Enter password or 4-digit PIN..."
                       [value]="serverAdminPasswordInput()"
                       (input)="serverAdminPasswordInput.set($any($event.target).value)"
@@ -982,6 +1007,20 @@ import { ThermalReceiptModalComponent } from '../../../shared/components/thermal
                       autocomplete="current-password"
                       autofocus
                     />
+                    <button
+                      type="button"
+                      class="password-toggle-btn"
+                      (click)="showServerAdminPassword.set(!showServerAdminPassword())"
+                      [attr.aria-label]="
+                        showServerAdminPassword() ? 'Hide password' : 'Show password'
+                      "
+                    >
+                      <i
+                        class="ph"
+                        [class.ph-eye]="!showServerAdminPassword()"
+                        [class.ph-eye-slash]="showServerAdminPassword()"
+                      ></i>
+                    </button>
                   </div>
                   <span class="hint-text"
                     >Staff/Manager PIN: <strong>1234</strong> or password
@@ -2629,6 +2668,7 @@ export class OrderDetailComponent implements OnInit {
   showThermalModal = signal<boolean>(false);
   showAdminPasswordModal = signal<boolean>(false);
   adminPasswordInput = signal<string>('');
+  showAdminPassword = signal<boolean>(false);
   adminPasswordError = signal<string>('');
   isManagerOverrideActive = signal<boolean>(false);
   isReprintFlow = signal<boolean>(false);
@@ -2639,6 +2679,7 @@ export class OrderDetailComponent implements OnInit {
   showServerAdminModal = signal<boolean>(false);
   selectedNewStaffId = signal<string>('');
   serverAdminPasswordInput = signal<string>('');
+  showServerAdminPassword = signal<boolean>(false);
   serverAdminPasswordError = signal<string>('');
 
   // Edit Order State
@@ -2715,6 +2756,15 @@ export class OrderDetailComponent implements OnInit {
 
   get gstRate(): number {
     return this.cgstRate + this.sgstRate;
+  }
+
+  orderRounding(ord: Order): number {
+    const taxable = Math.max(0, Math.round((ord.subtotal - (ord.discountAmount || 0)) * 100) / 100);
+    return (
+      Math.round(
+        (ord.totalAmount - taxable - ord.taxAmount - (ord.serviceChargeAmount || 0)) * 100,
+      ) / 100
+    );
   }
 
   getOrderCgstRate(ord: Order | null | undefined): number {
@@ -2797,6 +2847,13 @@ export class OrderDetailComponent implements OnInit {
     }
 
     if (status === 'PAID') {
+      const session = groupOrdersIntoSessions(this.mock.orders()).find((group) =>
+        group.orders.some((round) => round.id === ord.id),
+      );
+      if (session?.isMultiRound) {
+        await this.router.navigate(['/admin/orders'], { state: { settleOrderId: ord.id } });
+        return;
+      }
       const method: 'UPI' | 'CASH' | 'CARD' =
         ord.paymentMethod === 'CARD' ? 'CARD' : ord.paymentMethod === 'UPI' ? 'UPI' : 'CASH';
       const settleRes = await this.mock.settleOrder({
@@ -3196,7 +3253,6 @@ export class OrderDetailComponent implements OnInit {
       items: [...this.editItems()],
       customerName: this.editCustomerName(),
       customerPhone: this.editCustomerPhone(),
-      tableId: ord.tableId,
       notes: ord.notes,
     });
 

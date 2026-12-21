@@ -11,6 +11,6 @@ pub mod routes;
 pub mod server;
 pub mod services;
 mod sqlite_sale;
-mod sqlite_staff;
+pub mod sqlite_staff;
 pub mod sync;
 pub mod ws;

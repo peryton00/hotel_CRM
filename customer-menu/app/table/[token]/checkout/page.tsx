@@ -25,18 +25,34 @@ import {
   Receipt,
   User,
   X,
-  Flame,
   Lock,
   Sparkle,
   Tag,
-  Ticket,
   Trophy,
-  CaretLeft,
-  CaretRight,
-  PencilSimple,
 } from '@phosphor-icons/react';
 
 const fmt = (paise: number) => `₹${(paise / 100).toFixed(2)}`;
+
+const normalizePhone10 = (raw: string): string => {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return digits;
+};
+
+const isValidPhone10 = (digits: string): boolean =>
+  /^\d{10}$/.test(digits) && !/^(\d)\1{9}$/.test(digits);
+
+const generateRequestId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+};
 
 function CheckoutContent() {
   const { selectSession, items, total, clear, update, add } = useCart();
@@ -58,7 +74,6 @@ function CheckoutContent() {
   const [error, setError] = useState('');
   const [tableInfo, setTableInfo] = useState<TableInfo | any>({});
   const [pastOrders, setPastOrders] = useState<CustomerPastOrder[]>([]);
-  const [loadingPastOrders, setLoadingPastOrders] = useState(false);
   const [selectedOrderForBill, setSelectedOrderForBill] = useState<CustomerPastOrder | null>(null);
   const [showOfflineWaiterModal, setShowOfflineWaiterModal] = useState(false);
 
@@ -85,8 +100,11 @@ function CheckoutContent() {
   const [couponError, setCouponError] = useState('');
   const [availableCoupons, setAvailableCoupons] = useState<any[]>([]);
 
-  const isTableSeated =
-    (tableInfo?.status || '').toUpperCase() === 'OCCUPIED' && tableInfo?.ordering_enabled !== false;
+  const isOfflineOrUnavailable =
+    tableInfo?.is_pos_online === false ||
+    (tableInfo?.restaurant_status || '').toUpperCase() === 'OFFLINE';
+  const isKitchenClosed = tableInfo?.ordering_enabled === false;
+  const isTableSeated = (tableInfo?.status || '').toUpperCase() === 'OCCUPIED';
   useEffect(() => {
     if (tableInfo?.id) selectSession(token, tableInfo.current_seating_session_id);
   }, [selectSession, token, tableInfo?.id, tableInfo?.current_seating_session_id]);
@@ -171,7 +189,6 @@ function CheckoutContent() {
       setPastOrders([]);
       return;
     }
-    setLoadingPastOrders(true);
     if (clean.length >= 10) {
       setLoadingLoyalty(true);
     }
@@ -204,20 +221,19 @@ function CheckoutContent() {
     } catch {
       setPastOrders([]);
     } finally {
-      setLoadingPastOrders(false);
       setLoadingLoyalty(false);
     }
   };
 
   const lookupVersion = useRef(0);
   const handlePhoneInputChange = async (val: string) => {
-    const clean = val.replace(/\D/g, '');
+    const clean = normalizePhone10(val).slice(0, 10);
     const version = ++lookupVersion.current;
     setName(clean === localStorage.getItem('customer_phone') ? localStorage.getItem('customer_name') || '' : '');
     setIsLookingUp(false);
     setPhoneInput(clean);
     setLookupMessage('');
-    if (clean.length === 10) {
+    if (isValidPhone10(clean)) {
       setIsLookingUp(true);
       try {
         const info = await getCustomerLoyalty(clean);
@@ -237,10 +253,11 @@ function CheckoutContent() {
   };
 
   const handleSavePhone = () => {
-    const clean = phoneInput.replace(/\D/g, '');
+    const clean = normalizePhone10(phoneInput);
     const trimmedName = name.trim();
-    if (clean.length === 10) {
+    if (isValidPhone10(clean)) {
       setPhone(clean);
+      setPhoneInput(clean);
       setIsEditingPhone(false);
       try {
         localStorage.setItem('customer_phone', clean);
@@ -416,11 +433,16 @@ function CheckoutContent() {
       return;
     }
 
-    const cleanPhone = phone.replace(/\D/g, '');
-    if (cleanPhone.length !== 10) {
+    const cleanPhone = normalizePhone10(isEditingPhone ? (phoneInput || phone) : (phone || phoneInput));
+    if (!isValidPhone10(cleanPhone)) {
       setError('Please enter a valid 10-digit mobile number.');
       setIsEditingPhone(true);
       return;
+    }
+    if (isEditingPhone || phone !== cleanPhone) {
+      setPhone(cleanPhone);
+      setPhoneInput(cleanPhone);
+      setIsEditingPhone(false);
     }
 
     if (items.length === 0) {
@@ -437,8 +459,17 @@ function CheckoutContent() {
       return;
     }
 
-    if (tableInfo.is_pos_online === false) {
+    if (isOfflineOrUnavailable) {
       setShowOfflineWaiterModal(true);
+      return;
+    }
+
+    if (isKitchenClosed) {
+      setError('Kitchen is currently closed and not accepting digital orders.');
+      dynaura.warning({
+        title: 'Kitchen Closed',
+        description: 'The kitchen is not accepting new digital orders right now. Please check with our staff.',
+      });
       return;
     }
 
@@ -453,8 +484,19 @@ function CheckoutContent() {
           const freshTable = await getTable(token);
           if (freshTable?.data) {
             setTableInfo((prev: any) => ({ ...prev, ...freshTable.data, token }));
-            if (freshTable.data.is_pos_online === false) {
+            if (
+              freshTable.data.is_pos_online === false ||
+              (freshTable.data.restaurant_status || '').toUpperCase() === 'OFFLINE'
+            ) {
               setShowOfflineWaiterModal(true);
+              return;
+            }
+            if (freshTable.data.ordering_enabled === false) {
+              setError('Kitchen is currently closed and not accepting digital orders.');
+              dynaura.warning({
+                title: 'Kitchen Closed',
+                description: 'The kitchen is not accepting new digital orders right now.',
+              });
               return;
             }
             if (freshTable.data.status !== 'OCCUPIED') {
@@ -486,7 +528,7 @@ function CheckoutContent() {
 
       const fingerprint = JSON.stringify([tableInfo.id, activeSessionId, cleanPhone, trimmedName, orderItems, notes, appliedCoupon?.code]);
       const previous = JSON.parse(sessionStorage.getItem('pending-checkout') || 'null');
-      const requestId = previous?.fingerprint === fingerprint ? previous.id : crypto.randomUUID();
+      const requestId = previous?.fingerprint === fingerprint ? previous.id : generateRequestId();
       sessionStorage.setItem('pending-checkout', JSON.stringify({ fingerprint, id: requestId }));
       const res = await placeOrder({
         request_id: requestId,
@@ -581,16 +623,16 @@ function CheckoutContent() {
       </header>
 
       <form onSubmit={submitOrder} className="p-4 space-y-4 flex-1">
-        {/* Offline Restaurant Warning Banner */}
-        {tableInfo.is_pos_online === false && (
+        {/* Offline / Kitchen Closed Restaurant Warning Banner */}
+        {isOfflineOrUnavailable ? (
           <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/40 rounded-2xl text-xs flex items-start gap-2.5">
             <span className="w-2 h-2 rounded-full bg-amber-500 mt-1 shrink-0 animate-pulse" />
             <div className="flex-1 min-w-0">
               <div className="font-bold text-amber-900 dark:text-amber-200 text-[11px] uppercase tracking-wide">
-                Kitchen Terminal is Offline
+                Ordering Unavailable (Restaurant Offline)
               </div>
               <p className="text-[11px] text-amber-800/90 dark:text-amber-300/80 leading-relaxed mt-0.5">
-                Our restaurant kitchen dispatch is currently in offline mode. Please review your dishes and notify our staff to confirm your order.
+                Our restaurant system is currently offline and cannot receive digital orders. Please notify our staff to confirm your order.
               </p>
             </div>
             {tableInfo.restaurant_phone && (
@@ -602,7 +644,27 @@ function CheckoutContent() {
               </a>
             )}
           </div>
-        )}
+        ) : isKitchenClosed ? (
+          <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-800/40 rounded-2xl text-xs flex items-start gap-2.5">
+            <span className="w-2 h-2 rounded-full bg-red-500 mt-1 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="font-bold text-red-900 dark:text-red-200 text-[11px] uppercase tracking-wide">
+                Kitchen Closed • Ordering Paused
+              </div>
+              <p className="text-[11px] text-red-800/90 dark:text-red-300/80 leading-relaxed mt-0.5">
+                The kitchen is currently closed or not accepting new digital orders. Please check with our floor staff.
+              </p>
+            </div>
+            {tableInfo.restaurant_phone && (
+              <a
+                href={`tel:${tableInfo.restaurant_phone}`}
+                className="px-2.5 py-1 rounded-lg bg-red-200/80 dark:bg-red-900/60 text-red-950 dark:text-red-100 font-bold text-[10px] shrink-0 hover:bg-red-300 transition-colors"
+              >
+                Call
+              </a>
+            )}
+          </div>
+        ) : null}
         {/* Top: Customer Details Card */}
         {phone && !isEditingPhone ? (
           <div className="bg-white dark:bg-[#16181e] border border-neutral-200/80 dark:border-white/10 rounded-2xl p-3 flex items-center justify-between shadow-xs transition-colors duration-200">
@@ -652,7 +714,7 @@ function CheckoutContent() {
                 </span>
                 <input
                   type="tel"
-                  maxLength={10}
+                  maxLength={14}
                   value={phoneInput}
                   onChange={(e) => handlePhoneInputChange(e.target.value)}
                   placeholder="10-digit mobile number"
@@ -1226,7 +1288,25 @@ function CheckoutContent() {
                   </div>
                 </div>
 
-                {!isTableSeated ? (
+                {isOfflineOrUnavailable ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="flex-1 bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 font-extrabold text-xs py-3.5 px-4 rounded-2xl border border-amber-300/80 dark:border-amber-800/50 flex items-center justify-center gap-1.5 cursor-not-allowed opacity-90"
+                  >
+                    <Lock size={16} weight="bold" />
+                    <span>Restaurant Offline • Ordering Disabled</span>
+                  </button>
+                ) : isKitchenClosed ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="flex-1 bg-red-100 dark:bg-red-950/60 text-red-900 dark:text-red-200 font-extrabold text-xs py-3.5 px-4 rounded-2xl border border-red-300/80 dark:border-red-800/50 flex items-center justify-center gap-1.5 cursor-not-allowed opacity-90"
+                  >
+                    <Lock size={16} weight="bold" />
+                    <span>Kitchen Closed • Ordering Paused</span>
+                  </button>
+                ) : !isTableSeated ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -1239,15 +1319,6 @@ function CheckoutContent() {
                   >
                     <Lock size={16} weight="bold" />
                     <span>Table Unseated • Ask Host</span>
-                  </button>
-                ) : tableInfo.is_pos_online === false ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowOfflineWaiterModal(true)}
-                    className="flex-1 bg-amber-600 hover:bg-amber-700 active:scale-[0.98] text-white font-extrabold text-xs py-3.5 px-4 rounded-2xl shadow-lg shadow-amber-950/30 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                  >
-                    <ChefHat size={16} weight="bold" />
-                    <span>Call Staff to Order</span>
                   </button>
                 ) : (
                   <button

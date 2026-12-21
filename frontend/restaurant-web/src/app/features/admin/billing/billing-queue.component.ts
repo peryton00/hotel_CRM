@@ -1,3 +1,4 @@
+import { sessionPrice, roundDownDiscount } from '../../../core/models/session-pricing';
 import { groupOrdersIntoSessions, needsKitchen } from '../../../core/models/order-session';
 import { Component, inject, computed, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -418,8 +419,7 @@ import { AdminAuthService } from '../../../core/services/admin-auth.service';
                               >Split Bills for {{ ord.orderNumber }} ({{
                                 sessionSplits(ord).length
                               }}
-                              Payable Bills)</span
-                            >
+                              Payable Bills)@if (getRemainingSplitBalance(ord) > 0) { • Remaining: {{ getRemainingSplitBalance(ord) | currencyInr }}}</span>
                           </div>
                           <button
                             type="button"
@@ -1027,6 +1027,16 @@ import { AdminAuthService } from '../../../core/services/admin-auth.service';
                   <i class="ph ph-list-numbers"></i>
                   <span>Item-Based Split</span>
                 </button>
+                <button
+                  type="button"
+                  class="btn"
+                  [class.btn-primary]="splitMode() === 'CUSTOM'"
+                  [class.btn-secondary]="splitMode() !== 'CUSTOM'"
+                  (click)="splitMode.set('CUSTOM')"
+                >
+                  <i class="ph ph-sliders"></i>
+                  <span>Custom Split</span>
+                </button>
               </div>
 
               <!-- Number of Bills Selector -->
@@ -1141,6 +1151,40 @@ import { AdminAuthService } from '../../../core/services/admin-auth.service';
                       }
                     </tbody>
                   </table>
+                </div>
+              }
+
+              @if (splitMode() === 'CUSTOM') {
+                <div
+                  class="preview-box"
+                  style="background: var(--color-bone-light); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 14px; margin-bottom: 16px;"
+                >
+                  <h4 style="font-size: 0.875rem; font-weight: 700; margin-bottom: 10px;">
+                    Custom Split Amounts (Total: {{ ord.totalAmount | currencyInr }})
+                  </h4>
+                  <div
+                    style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px;"
+                  >
+                    @for (idx of getSplitIndices(); track idx) {
+                      <div
+                        style="background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-xs); padding: 8px 10px;"
+                      >
+                        <label class="text-xs text-muted">Bill #{{ idx + 1 }}</label>
+                        <input
+                          type="number"
+                          class="form-input"
+                          style="width: 100%; margin-top: 4px; padding: 4px 6px;"
+                          min="0.01"
+                          step="0.01"
+                          [ngModel]="customSplitAmounts()[idx] || 0"
+                          (ngModelChange)="setCustomSplitAmount(idx, +$event)"
+                        />
+                      </div>
+                    }
+                  </div>
+                  <div style="margin-top: 10px; font-size: 0.75rem; color: var(--color-text-muted);">
+                    Unallocated: {{ getCustomUnallocated(ord) | currencyInr }}
+                  </div>
                 </div>
               }
 
@@ -3018,8 +3062,9 @@ export class BillingQueueComponent {
   // Bill Splitting State
   showSplitModal = signal<boolean>(false);
   selectedOrderForSplit = signal<Order | null>(null);
-  splitMode = signal<'EQUAL' | 'ITEM_BASED'>('EQUAL');
+  splitMode = signal<'EQUAL' | 'ITEM_BASED' | 'CUSTOM'>('EQUAL');
   splitCount = signal<number>(2);
+  customSplitAmounts = signal<number[]>([]);
   itemAllocations = signal<Record<string, number[]>>({});
   splitError = signal<string>('');
   isSubmittingSplit = signal<boolean>(false);
@@ -3158,29 +3203,10 @@ export class BillingQueueComponent {
     const ord = this.selectedOrderForSplit();
     if (!ord) return [];
     const n = this.splitCount();
-    const subCents = Math.round(ord.subtotal * 100);
-    const discCents = Math.round(ord.discountAmount * 100);
-    const cgstCents = Math.round(ord.cgstAmount * 100);
-    const sgstCents = Math.round(ord.sgstAmount * 100);
-
-    const baseSub = Math.floor(subCents / n);
-    const remSub = subCents % n;
-    const baseDisc = Math.floor(discCents / n);
-    const remDisc = discCents % n;
-    const baseCgst = Math.floor(cgstCents / n);
-    const remCgst = cgstCents % n;
-    const baseSgst = Math.floor(sgstCents / n);
-    const remSgst = sgstCents % n;
-
-    const list: number[] = [];
-    for (let i = 0; i < n; i++) {
-      const s = baseSub + (i < remSub ? 1 : 0);
-      const d = baseDisc + (i < remDisc ? 1 : 0);
-      const c = baseCgst + (i < remCgst ? 1 : 0);
-      const g = baseSgst + (i < remSgst ? 1 : 0);
-      list.push((s - d + c + g) / 100);
-    }
-    return list;
+    const totalCents = Math.round(ord.totalAmount * 100);
+    const base = Math.floor(totalCents / n);
+    const rem = totalCents % n;
+    return Array.from({ length: n }, (_, i) => (base + (i < rem ? 1 : 0)) / 100);
   });
 
   currentMaxRefundable = computed(() => {
@@ -3209,30 +3235,31 @@ export class BillingQueueComponent {
     if (
       rounds.length <= 1 ||
       order.paymentStatus !== 'PAID' ||
-      !parts.every((p) => p.splitType === 'EQUAL' && p.paymentStatus === 'PAID')
+      !parts.every((p) => p.splitType === parts[0].splitType && p.paymentStatus === 'PAID')
     )
       return parts;
     const grouped = new Map<number, SplitBill[]>();
     for (const part of parts)
       grouped.set(part.splitIndex, [...(grouped.get(part.splitIndex) ?? []), part]);
     if (
-      ![...grouped.values()].every(
-        (group) =>
-          group.length === rounds.length && group.every((p) => p.splitTotalCount === grouped.size),
+      ![...grouped.values()].every((group) =>
+        group.every((p) => p.splitTotalCount === grouped.size),
       )
     )
       return parts;
-    return [...grouped.values()].map((group) => {
-      const sum = (key: 'subtotal' | 'discountAmount' | 'taxAmount' | 'totalAmount') =>
-        group.reduce((value, p) => value + Math.round(p[key] * 100), 0) / 100;
-      return {
-        ...group[0],
-        subtotal: sum('subtotal'),
-        discountAmount: sum('discountAmount'),
-        taxAmount: sum('taxAmount'),
-        totalAmount: sum('totalAmount'),
-      };
-    });
+    return [...grouped.values()]
+      .sort((a, b) => a[0].splitIndex - b[0].splitIndex)
+      .map((group) => {
+        const sum = (key: 'subtotal' | 'discountAmount' | 'taxAmount' | 'totalAmount') =>
+          group.reduce((value, p) => value + Math.round(p[key] * 100), 0) / 100;
+        return {
+          ...group[0],
+          subtotal: sum('subtotal'),
+          discountAmount: sum('discountAmount'),
+          taxAmount: sum('taxAmount'),
+          totalAmount: sum('totalAmount'),
+        };
+      });
   }
 
   getOrderSplitBills(orderId: string): SplitBill[] {
@@ -3252,9 +3279,17 @@ export class BillingQueueComponent {
     return splits;
   }
 
+  getRemainingSplitBalance(ord: Order): number {
+    return (
+      this.sessionSplits(ord)
+        .filter((s) => s.paymentStatus !== 'PAID')
+        .reduce((sum, s) => sum + Math.round(s.totalAmount * 100), 0) / 100
+    );
+  }
+
   getOrderPaymentStatus(ord: Order): PaymentStatus {
     if (ord.paymentStatus === 'PAID') return 'PAID';
-    const splits = this.mock.splitBills().filter((b) => b.orderId === ord.id);
+    const splits = this.sessionSplits(ord);
     if (splits.length > 0) {
       const paidCount = splits.filter((s) => s.paymentStatus === 'PAID').length;
       if (paidCount === splits.length) return 'PAID';
@@ -3493,26 +3528,23 @@ export class BillingQueueComponent {
 
   getSettlementTax(ord: Order | null): number {
     if (!ord) return 0;
-    const subtotal = this.getSettlementSubtotal(ord);
-    const taxRate = (this.cgstRate || 2.5) + (this.sgstRate || 2.5);
-    if (this.settleDiscountMode() === 'COUPON') {
-      const couponDisc = this.getEffectiveDiscount(ord);
-      const taxable = Math.max(0, subtotal - couponDisc);
-      return Math.round(taxable * (taxRate / 100) * 100) / 100;
-    } else {
-      return Math.round(subtotal * (taxRate / 100) * 100) / 100;
-    }
+    const code = this.settleDiscountMode() === 'COUPON' ? this.selectedCouponCode() : '';
+    return (
+      sessionPrice(
+        ord,
+        this.getEffectiveDiscount(ord),
+        this.mock.restaurant()?.taxSettings,
+        code,
+      ).reduce((sum, r) => sum + Math.round(r.tax * 100), 0) / 100
+    );
   }
 
   getEffectiveDiscount(ord: Order | null): number {
     if (!ord) return 0;
-    const subtotal = this.getSettlementSubtotal(ord);
-    const taxRate = (this.cgstRate || 2.5) + (this.sgstRate || 2.5);
+    const subtotal = ord.subtotal || 0;
     if (this.settleDiscountMode() === 'CUSTOM') {
-      const tax = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-      const grossTotal = Math.round((subtotal + tax) * 100) / 100;
       const disc = Math.max(0, this.customDiscountRupees() || 0);
-      return Math.min(grossTotal, Math.round(disc * 100) / 100);
+      return Math.min(subtotal, Math.round(disc * 100) / 100);
     } else {
       const code = this.selectedCouponCode();
       if (!code) return 0;
@@ -3530,25 +3562,21 @@ export class BillingQueueComponent {
       } else {
         disc = coup.discountValue;
       }
-      return Math.min(subtotal, Math.round(disc * 100) / 100);
+      return Math.min(subtotal, coup.maxDiscountAmount ?? subtotal, Math.round(disc * 100) / 100);
     }
   }
 
   getSettlementTotal(ord: Order | null): number {
     if (!ord) return 0;
-    const subtotal = this.getSettlementSubtotal(ord);
-    const tax = this.getSettlementTax(ord);
-    if (this.settleDiscountMode() === 'COUPON') {
-      const couponDisc = this.getEffectiveDiscount(ord);
-      const taxable = Math.max(0, subtotal - couponDisc);
-      // Chargeable amount never shows pointed/decimal value: rounded to whole integer
-      return Math.round(Math.max(0, taxable + tax));
-    } else {
-      const grossTotal = subtotal + tax;
-      const adminDisc = this.getEffectiveDiscount(ord);
-      // Chargeable amount never shows pointed/decimal value: rounded to whole integer
-      return Math.round(Math.max(0, grossTotal - adminDisc));
-    }
+    const code = this.settleDiscountMode() === 'COUPON' ? this.selectedCouponCode() : '';
+    return (
+      sessionPrice(
+        ord,
+        this.getEffectiveDiscount(ord),
+        this.mock.restaurant()?.taxSettings,
+        code,
+      ).reduce((sum, r) => sum + Math.round(r.total * 100), 0) / 100
+    );
   }
 
   onCustomDiscountChange(event: Event, maxLimit: number): void {
@@ -3556,7 +3584,7 @@ export class BillingQueueComponent {
     if (isNaN(val) || val < 0) {
       this.customDiscountRupees.set(0);
     } else {
-      this.customDiscountRupees.set(Math.min(maxLimit, Math.round(val)));
+      this.customDiscountRupees.set(Math.min(maxLimit, Math.round(val * 100) / 100));
     }
     this.selectedCouponCode.set('');
   }
@@ -3569,13 +3597,9 @@ export class BillingQueueComponent {
 
   applyRoundOffDiscount(ord: Order): void {
     this.settleDiscountMode.set('CUSTOM');
-    const subtotal = this.getSettlementSubtotal(ord);
-    const taxRate = (this.cgstRate || 2.5) + (this.sgstRate || 2.5);
-    const tax = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-    const grossTotal = Math.round((subtotal + tax) * 100) / 100;
-    const roundedDown = Math.floor(grossTotal / 10) * 10;
-    const neededOff = Math.max(0, Math.round((grossTotal - roundedDown) * 100) / 100);
-    this.customDiscountRupees.set(neededOff);
+    this.customDiscountRupees.set(
+      roundDownDiscount(ord, this.getEffectiveDiscount(ord), this.mock.restaurant()?.taxSettings),
+    );
     this.selectedCouponCode.set('');
   }
 
@@ -3708,6 +3732,7 @@ export class BillingQueueComponent {
     this.selectedOrderForSplit.set(order);
     this.splitMode.set('EQUAL');
     this.splitCount.set(2);
+    this.customSplitAmounts.set(this.equalSplitPreview());
     this.splitError.set('');
     this.initItemAllocations(order, 2);
     this.showSplitModal.set(true);
@@ -3736,7 +3761,22 @@ export class BillingQueueComponent {
     const ord = this.selectedOrderForSplit();
     if (ord) {
       this.initItemAllocations(ord, newCount);
+      this.customSplitAmounts.set(this.equalSplitPreview());
     }
+  }
+
+  setCustomSplitAmount(idx: number, val: number): void {
+    const next = [...this.customSplitAmounts()];
+    next[idx] = Math.max(0, isNaN(val) ? 0 : Math.round(val * 100) / 100);
+    this.customSplitAmounts.set(next);
+  }
+
+  getCustomUnallocated(ord: Order): number {
+    const allocated = this.getSplitIndices().reduce(
+      (s, i) => s + Math.round((this.customSplitAmounts()[i] || 0) * 100),
+      0,
+    );
+    return (Math.round(ord.totalAmount * 100) - allocated) / 100;
   }
 
   setItemAllocation(itemId: string, splitIdx: number, val: number): void {
@@ -3783,6 +3823,32 @@ export class BillingQueueComponent {
         this.closeSplitModal();
       } else {
         this.splitError.set(res.error || 'Failed to split bill');
+      }
+    } else if (this.splitMode() === 'CUSTOM') {
+      const amounts = this.getSplitIndices().map((i) =>
+        Math.round((this.customSplitAmounts()[i] || 0) * 100),
+      );
+      if (
+        amounts.some((a) => a <= 0) ||
+        amounts.reduce((s, a) => s + a, 0) !== Math.round(ord.totalAmount * 100)
+      ) {
+        this.splitError.set('Enter positive amounts that sum to the exact bill total.');
+        this.isSubmittingSplit.set(false);
+        return;
+      }
+      try {
+        await this.mock.splitSession([ord], this.splitCount(), undefined, undefined, {
+          amounts_paise: amounts,
+        });
+        this.toastService.success(
+          `Order ${ord.orderNumber} successfully split into ${this.splitCount()} custom bills.`,
+        );
+        this.expandedSplitOrders.update((set) => new Set(set).add(ord.id));
+        this.closeSplitModal();
+      } catch (err) {
+        this.splitError.set(err instanceof Error ? err.message : 'Failed to split bill');
+      } finally {
+        this.isSubmittingSplit.set(false);
       }
     } else {
       if (!this.areAllItemsFullyAllocated()) {

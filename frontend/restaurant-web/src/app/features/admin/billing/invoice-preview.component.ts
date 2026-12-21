@@ -267,7 +267,9 @@ import { WhatsAppBridgeService } from '../../../core/services/whatsapp-bridge.se
                   <span class="m-val">{{
                     split.splitType === 'ITEM_BASED'
                       ? 'Itemized Dish Allocation'
-                      : 'Equal Proportional Share'
+                      : split.splitType === 'CUSTOM'
+                        ? 'Custom Amount'
+                        : 'Equal Proportional Share'
                   }}</span>
                 </div>
               </div>
@@ -368,13 +370,11 @@ import { WhatsAppBridgeService } from '../../../core/services/whatsapp-bridge.se
                       <td class="col-num">1</td>
                       <td class="col-desc">
                         <div class="item-primary-name">
-                          Equal Split Share (Part {{ split.splitIndex }} of
-                          {{ split.splitTotalCount }})
+                          {{ split.splitType === 'CUSTOM' ? 'Custom' : 'Split' }} Share (Part
+                          {{ split.splitIndex }} of {{ split.splitTotalCount }})
                         </div>
                         <span class="item-micro-spec variant">
-                          Proportionate 1/{{ split.splitTotalCount }} share of parent order #{{
-                            ord.orderNumber
-                          }}
+                          Share of order #{{ ord.orderNumber }}
                         </span>
                       </td>
                       <td class="col-hsn">996331</td>
@@ -831,6 +831,12 @@ import { WhatsAppBridgeService } from '../../../core/services/whatsapp-bridge.se
                     </span>
                     <span class="t-val">{{ ord.subtotal | currencyInr }}</span>
                   </div>
+                  @if (ord.discountAmount > 0 && !ord.appliedCouponCode) {
+                    <div class="total-line discount-line">
+                      <span class="t-label">Admin Discount / Round-off:</span>
+                      <span class="t-val">-{{ ord.discountAmount | currencyInr }}</span>
+                    </div>
+                  }
                   @if (ord.discountAmount > 0 && ord.appliedCouponCode) {
                     <div class="total-line discount-line">
                       <span class="t-label">Coupon Discount ({{ ord.appliedCouponCode }}):</span>
@@ -849,10 +855,15 @@ import { WhatsAppBridgeService } from '../../../core/services/whatsapp-bridge.se
                     <span class="t-label">SGST ({{ getOrderSgstRate(ord) }}%):</span>
                     <span class="t-val">{{ ord.sgstAmount | currencyInr }}</span>
                   </div>
-                  @if (ord.discountAmount > 0 && !ord.appliedCouponCode) {
-                    <div class="total-line discount-line">
-                      <span class="t-label">Admin Discount / Round-off:</span>
-                      <span class="t-val">-{{ ord.discountAmount | currencyInr }}</span>
+                  @if (ord.serviceChargeAmount) {
+                    <div class="total-line">
+                      <span>Service charge</span
+                      ><span>{{ ord.serviceChargeAmount | currencyInr }}</span>
+                    </div>
+                  }
+                  @if (invoiceRounding(ord)) {
+                    <div class="total-line">
+                      <span>Rounding</span><span>{{ invoiceRounding(ord) | currencyInr }}</span>
                     </div>
                   }
                   <div class="totals-separator"></div>
@@ -954,8 +965,8 @@ import { WhatsAppBridgeService } from '../../../core/services/whatsapp-bridge.se
                     <i class="ph ph-lock-key"></i>
                     <input
                       id="adminReprintPassword"
-                      type="password"
-                      class="form-input"
+                      [type]="showAdminPassword() ? 'text' : 'password'"
+                      class="form-input has-password-toggle"
                       placeholder="Enter password or 4-digit PIN..."
                       [value]="adminPasswordInput()"
                       (input)="adminPasswordInput.set($any($event.target).value)"
@@ -963,6 +974,18 @@ import { WhatsAppBridgeService } from '../../../core/services/whatsapp-bridge.se
                       autocomplete="current-password"
                       autofocus
                     />
+                    <button
+                      type="button"
+                      class="password-toggle-btn"
+                      (click)="showAdminPassword.set(!showAdminPassword())"
+                      [attr.aria-label]="showAdminPassword() ? 'Hide password' : 'Show password'"
+                    >
+                      <i
+                        class="ph"
+                        [class.ph-eye]="!showAdminPassword()"
+                        [class.ph-eye-slash]="showAdminPassword()"
+                      ></i>
+                    </button>
                   </div>
                   <span class="hint-text"
                     >Staff/Manager PIN: <strong>1234</strong> or password
@@ -2925,6 +2948,7 @@ export class InvoicePreviewComponent implements OnInit {
   isPrinting = signal<boolean>(false);
   showAdminReprintModal = signal<boolean>(false);
   adminPasswordInput = signal<string>('');
+  showAdminPassword = signal<boolean>(false);
   adminPasswordError = signal<string>('');
 
   showWhatsAppModal = signal<boolean>(false);
@@ -3000,15 +3024,14 @@ export class InvoicePreviewComponent implements OnInit {
     }
 
     // An invoice belongs to its recorded rounds; a seating ID alone is not a receipt.
-    const paidSession =
-      raw.paymentStatus === 'PAID' && !this.splitBillId()
-        ? groupOrdersIntoSessions(this.mock.orders()).find((group) =>
-            group.orders.some((o) => o.id === raw.id),
-          )
-        : undefined;
-    const allOrders = paidSession?.orders ?? raw.sessionRounds ?? [raw];
+    const invoiceSession = !this.splitBillId()
+      ? groupOrdersIntoSessions(this.mock.orders()).find((group) =>
+          group.orders.some((o) => o.id === raw.id),
+        )
+      : undefined;
+    const allOrders = invoiceSession?.orders ?? raw.sessionRounds ?? [raw];
 
-    const sorted = allOrders.sort(
+    const sorted = [...allOrders].sort(
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
     );
 
@@ -3037,10 +3060,19 @@ export class InvoicePreviewComponent implements OnInit {
 
   getTaxableValue(ord: Order | null): number {
     if (!ord) return 0;
-    if (ord.appliedCouponCode) {
-      return Math.max(0, Math.round((ord.subtotal - (ord.discountAmount || 0)) * 100) / 100);
-    }
-    return ord.subtotal || 0;
+    return Math.max(0, Math.round((ord.subtotal - (ord.discountAmount || 0)) * 100) / 100);
+  }
+
+  invoiceRounding(ord: Order): number {
+    return (
+      Math.round(
+        (ord.totalAmount -
+          this.getTaxableValue(ord) -
+          ord.taxAmount -
+          (ord.serviceChargeAmount || 0)) *
+          100,
+      ) / 100
+    );
   }
 
   effectiveOrder = computed(() => {
@@ -3051,7 +3083,13 @@ export class InvoicePreviewComponent implements OnInit {
     if (rounds.length <= 1) return raw;
     const sum = (
       field:
-        'subtotal' | 'discountAmount' | 'cgstAmount' | 'sgstAmount' | 'taxAmount' | 'totalAmount',
+        | 'subtotal'
+        | 'discountAmount'
+        | 'cgstAmount'
+        | 'sgstAmount'
+        | 'taxAmount'
+        | 'serviceChargeAmount'
+        | 'totalAmount',
     ) =>
       rounds.reduce((total, round) => total + Math.round((round.order[field] || 0) * 100), 0) / 100;
     return {
@@ -3062,6 +3100,7 @@ export class InvoicePreviewComponent implements OnInit {
       cgstAmount: sum('cgstAmount'),
       sgstAmount: sum('sgstAmount'),
       taxAmount: sum('taxAmount'),
+      serviceChargeAmount: sum('serviceChargeAmount'),
       totalAmount: sum('totalAmount'),
       isSessionConsolidated: true,
       sessionRoundsCount: rounds.length,
@@ -3075,8 +3114,7 @@ export class InvoicePreviewComponent implements OnInit {
     const group = groupOrdersIntoSessions(this.mock.orders()).find((g) =>
       g.orders.some((o) => o.id === selected.orderId),
     );
-    if (!group?.isAllPaid || !group.isMultiRound || selected.splitType !== 'EQUAL')
-      return [selected];
+    if (!group?.isAllPaid || !group.isMultiRound) return [selected];
     const parts = group.orders.map((o) =>
       this.mock
         .splitBills()
@@ -3085,11 +3123,11 @@ export class InvoicePreviewComponent implements OnInit {
             part.orderId === o.id &&
             part.splitIndex === selected.splitIndex &&
             part.splitTotalCount === selected.splitTotalCount &&
-            part.splitType === 'EQUAL' &&
+            part.splitType === selected.splitType &&
             part.paymentStatus === 'PAID',
         ),
     );
-    return parts.every((part) => part !== undefined) ? parts : [selected];
+    return parts.filter((part) => part !== undefined);
   });
 
   splitBill = computed(() => {
@@ -3100,6 +3138,7 @@ export class InvoicePreviewComponent implements OnInit {
       parts.reduce((value, part) => value + Math.round(part[key] * 100), 0) / 100;
     return {
       ...first,
+      allocatedItems: parts.flatMap((p) => p.allocatedItems ?? []),
       subtotal: sum('subtotal'),
       discountAmount: sum('discountAmount'),
       taxAmount: sum('taxAmount'),
@@ -3254,6 +3293,10 @@ export class InvoicePreviewComponent implements OnInit {
     const s = this.splitBill();
     const ord = this.order();
     if (!ord) return;
+    if (!s && this.sessionRounds().length > 1) {
+      await this.router.navigate(['/admin/orders'], { state: { settleOrderId: ord.id } });
+      return;
+    }
     if (s) {
       const res = await this.mock.settleSplitBill({
         orderId: ord.id,

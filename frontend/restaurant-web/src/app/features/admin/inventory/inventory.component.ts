@@ -2,6 +2,7 @@ import { Component, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RestaurantDataService } from '../../../data-access/services/restaurant-data.service';
+import { ApiClientService } from '../../../data-access/api/api-client.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { CurrencyInrPipe } from '../../../shared/pipes/currency-inr.pipe';
 import {
@@ -22,7 +23,54 @@ import { DietaryBadgeComponent } from '../../../shared/components/dietary-badge/
 import { SkeletonLoaderComponent } from '../../../shared/components/loading/skeleton-loader.component';
 import { EmptyStateComponent } from '../../../shared/components/empty-state/empty-state.component';
 
-type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
+type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER' | 'SUPPLIERS' | 'PURCHASE_ORDERS';
+
+interface SupplierDto {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  contact_name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  gstin?: string | null;
+  payment_terms?: string | null;
+  balance_paise: number;
+  is_active: boolean;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface PurchaseOrderItemDto {
+  id: string;
+  purchase_order_id: string;
+  inventory_item_id: string;
+  item_name: string;
+  unit_of_measure: string;
+  quantity_ordered: number;
+  quantity_received: number;
+  unit_cost_paise: number;
+  line_total_paise: number;
+}
+
+interface PurchaseOrderDto {
+  id: string;
+  restaurant_id: string;
+  supplier_id: string;
+  supplier_name?: string | null;
+  po_number: string;
+  status: 'DRAFT' | 'ORDERED' | 'RECEIVED' | 'CANCELLED';
+  subtotal_paise: number;
+  tax_paise: number;
+  total_paise: number;
+  notes?: string | null;
+  ordered_at?: string | null;
+  received_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  items: PurchaseOrderItemDto[];
+}
 
 @Component({
   selector: 'app-inventory',
@@ -188,6 +236,48 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
         </div>
       </div>
 
+      <!-- Low-Stock & Out-of-Stock Alert Banner -->
+      @if (!isLoading() && lowStockAlerts().length > 0) {
+        <div class="low-stock-alert-banner" role="alert">
+          <div class="alert-banner-left">
+            <div class="alert-banner-icon">
+              <i class="ph ph-warning-circle"></i>
+            </div>
+            <div>
+              <strong class="alert-banner-title">
+                {{ lowStockAlerts().length }} ingredient{{ lowStockAlerts().length === 1 ? '' : 's' }} require restocking
+              </strong>
+              <div class="alert-banner-items">
+                @for (item of lowStockAlerts().slice(0, 5); track item.id) {
+                  <button
+                    type="button"
+                    class="alert-item-chip"
+                    [class.is-out]="item.currentStock <= 0"
+                    (click)="quickRestock(item)"
+                    title="Click to restock {{ item.name }}"
+                  >
+                    <span>{{ item.name }}:</span>
+                    <strong>{{ item.currentStock }} / {{ item.minThreshold }} {{ item.unit }}</strong>
+                    <i class="ph ph-plus-circle"></i>
+                  </button>
+                }
+                @if (lowStockAlerts().length > 5) {
+                  <span class="text-xs text-muted">+{{ lowStockAlerts().length - 5 }} more</span>
+                }
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="activeTab.set('INGREDIENTS'); selectedStockFilter.set('LOW_STOCK')"
+          >
+            <i class="ph ph-funnel"></i>
+            <span>View All Low Stock</span>
+          </button>
+        </div>
+      }
+
       <!-- Main Navigation Tabs -->
       <div class="tabs-nav-bar">
         <button
@@ -216,6 +306,24 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
           <i class="ph ph-clipboard-text tab-icon"></i>
           <span class="tab-title">Movement Audit Ledger</span>
           <span class="tab-count-pill">{{ stockMovements().length }}</span>
+        </button>
+        <button
+          class="tab-btn"
+          [class.active]="activeTab() === 'SUPPLIERS'"
+          (click)="activeTab.set('SUPPLIERS'); loadSuppliers()"
+        >
+          <i class="ph ph-buildings tab-icon"></i>
+          <span class="tab-title">Suppliers</span>
+          <span class="tab-count-pill">{{ suppliers().length }}</span>
+        </button>
+        <button
+          class="tab-btn"
+          [class.active]="activeTab() === 'PURCHASE_ORDERS'"
+          (click)="activeTab.set('PURCHASE_ORDERS'); loadPurchaseOrders(); loadSuppliers()"
+        >
+          <i class="ph ph-shopping-cart tab-icon"></i>
+          <span class="tab-title">Purchase Orders</span>
+          <span class="tab-count-pill">{{ purchaseOrders().length }}</span>
         </button>
       </div>
 
@@ -375,6 +483,9 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
                             "
                           >
                             {{ ing.currentStock }} {{ ing.unit }}
+                            @if (formatSecondaryUnit(ing.currentStock, ing.unit); as altUnit) {
+                              <span class="text-xs text-muted" style="font-weight: 500;">({{ altUnit }})</span>
+                            }
                           </span>
                           @if (getReservedQuantity(ing.id); as resQty) {
                             @if (resQty > 0) {
@@ -453,6 +564,14 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
                             aria-label="Adjust or Record Wastage"
                           >
                             <i class="ph ph-arrows-clockwise"></i>
+                          </button>
+                          <button
+                            class="apple-row-btn"
+                            (click)="openPriceHistoryModal(ing)"
+                            title="Purchase Price History"
+                            aria-label="Purchase Price History"
+                          >
+                            <i class="ph ph-clock-counter-clockwise"></i>
                           </button>
                           <button
                             class="apple-row-btn"
@@ -722,6 +841,213 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
         </div>
       }
 
+      <!-- TAB 4: SUPPLIERS -->
+      @if (activeTab() === 'SUPPLIERS') {
+        <div class="tab-content">
+          <div class="toolbar-card">
+            <div class="search-input-wrap">
+              <i class="ph ph-magnifying-glass search-icon"></i>
+              <input
+                type="text"
+                class="search-input"
+                placeholder="Search suppliers by name, phone, or GSTIN..."
+                [ngModel]="supplierSearch()"
+                (ngModelChange)="supplierSearch.set($event)"
+              />
+            </div>
+            <div class="toolbar-actions">
+              <button class="apple-btn-primary" (click)="openSupplierModal()">
+                <i class="ph ph-plus"></i>
+                <span>New Supplier</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Supplier</th>
+                  <th>Contact</th>
+                  <th>GSTIN &amp; Terms</th>
+                  <th class="text-right">Balance Due</th>
+                  <th>Status</th>
+                  <th class="text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (sup of filteredSuppliers(); track sup.id) {
+                  <tr>
+                    <td>
+                      <div class="ing-name">{{ sup.name }}</div>
+                      @if (sup.address) {
+                        <div class="text-xs text-muted">{{ sup.address }}</div>
+                      }
+                    </td>
+                    <td>
+                      <div>{{ sup.contact_name || '—' }}</div>
+                      <div class="text-xs text-muted">
+                        {{ sup.phone || 'No phone' }}
+                        @if (sup.email) {
+                          · {{ sup.email }}
+                        }
+                      </div>
+                    </td>
+                    <td>
+                      <div>{{ sup.gstin || 'No GSTIN' }}</div>
+                      <div class="text-xs text-muted">{{ sup.payment_terms || 'Standard' }}</div>
+                    </td>
+                    <td class="text-right">
+                      <strong [class.text-crimson]="sup.balance_paise > 0">
+                        {{ sup.balance_paise / 100 | currencyInr }}
+                      </strong>
+                    </td>
+                    <td>
+                      <span
+                        class="status-pill"
+                        [class.status-ok]="sup.is_active"
+                        [class.status-out]="!sup.is_active"
+                      >
+                        {{ sup.is_active ? 'Active' : 'Inactive' }}
+                      </span>
+                    </td>
+                    <td class="text-right">
+                      <div class="row-actions">
+                        @if (sup.balance_paise > 0) {
+                          <button
+                            class="apple-btn-secondary btn-xs"
+                            (click)="openPaySupplierModal(sup)"
+                            title="Record payment to supplier"
+                          >
+                            <i class="ph ph-currency-inr"></i> Pay
+                          </button>
+                        }
+                        <button
+                          class="icon-btn"
+                          (click)="openSupplierModal(sup)"
+                          title="Edit supplier"
+                        >
+                          <i class="ph ph-pencil-simple"></i>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="6" class="text-center text-muted" style="padding: 32px;">
+                      No suppliers found. Click "New Supplier" to add your first vendor.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+
+      <!-- TAB 5: PURCHASE ORDERS -->
+      @if (activeTab() === 'PURCHASE_ORDERS') {
+        <div class="tab-content">
+          <div class="toolbar-card">
+            <div class="filter-pills">
+              @for (st of ['ALL', 'DRAFT', 'ORDERED', 'RECEIVED', 'CANCELLED']; track st) {
+                <button
+                  class="filter-pill"
+                  [class.active]="poStatusFilter() === st"
+                  (click)="poStatusFilter.set(st)"
+                >
+                  {{ st === 'ALL' ? 'All Orders' : st }}
+                </button>
+              }
+            </div>
+            <div class="toolbar-actions">
+              <button class="apple-btn-primary" (click)="openPoModal()">
+                <i class="ph ph-plus"></i>
+                <span>New Purchase Order</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>PO #</th>
+                  <th>Supplier</th>
+                  <th>Items</th>
+                  <th class="text-right">Total</th>
+                  <th>Status</th>
+                  <th class="text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (po of filteredPurchaseOrders(); track po.id) {
+                  <tr>
+                    <td>
+                      <strong>{{ po.po_number }}</strong>
+                      <div class="text-xs text-muted">{{ po.created_at | date: 'mediumDate' }}</div>
+                    </td>
+                    <td>{{ po.supplier_name || getSupplierName(po.supplier_id) }}</td>
+                    <td>
+                      <div class="text-xs">
+                        @for (it of po.items; track it.id) {
+                          <div>
+                            {{ it.item_name }}: {{ it.quantity_ordered }} {{ it.unit_of_measure }}
+                            @ {{ it.unit_cost_paise / 100 | currencyInr }}
+                          </div>
+                        }
+                      </div>
+                    </td>
+                    <td class="text-right">
+                      <strong>{{ po.total_paise / 100 | currencyInr }}</strong>
+                      @if (po.tax_paise > 0) {
+                        <div class="text-xs text-muted">
+                          incl. {{ po.tax_paise / 100 | currencyInr }} tax
+                        </div>
+                      }
+                    </td>
+                    <td>
+                      <span
+                        class="status-pill"
+                        [class.status-ok]="po.status === 'RECEIVED'"
+                        [class.status-low]="po.status === 'ORDERED' || po.status === 'DRAFT'"
+                        [class.status-out]="po.status === 'CANCELLED'"
+                      >
+                        {{ po.status }}
+                      </span>
+                      @if (po.received_at) {
+                        <div class="text-xs text-muted">
+                          {{ po.received_at | date: 'shortDate' }}
+                        </div>
+                      }
+                    </td>
+                    <td class="text-right">
+                      @if (po.status === 'DRAFT' || po.status === 'ORDERED') {
+                        <button
+                          class="apple-btn-primary btn-xs"
+                          [disabled]="isSavingOps()"
+                          (click)="receivePurchaseOrder(po)"
+                        >
+                          <i class="ph ph-check-circle"></i> Receive PO
+                        </button>
+                      } @else {
+                        <span class="text-xs text-muted">—</span>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="6" class="text-center text-muted" style="padding: 32px;">
+                      No purchase orders found. Click "New Purchase Order" to create one.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+
       <!-- MODAL 1: ADD / EDIT INGREDIENT -->
       @if (showIngredientModal()) {
         <div class="modal-overlay" (click)="onBackdropClick($event, 'ingredient')">
@@ -896,7 +1222,12 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
             <div class="modal-body">
               <div class="form-group">
                 <label class="form-label" for="restockIng">Target Ingredient *</label>
-                <select id="restockIng" class="form-select" [(ngModel)]="restockForm.ingredientId">
+                <select
+                  id="restockIng"
+                  class="form-select"
+                  [(ngModel)]="restockForm.ingredientId"
+                  (ngModelChange)="onRestockIngredientChange($event)"
+                >
                   <option value="">Select an ingredient...</option>
                   @for (ing of ingredients(); track ing.id) {
                     <option [value]="ing.id">
@@ -912,14 +1243,41 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
                   <input
                     id="restockQty"
                     type="number"
-                    step="0.1"
+                    step="0.01"
                     min="0.01"
                     class="form-input"
                     [(ngModel)]="restockForm.quantity"
                     placeholder="Quantity added"
                   />
+                  @if (getRestockConversionHint(); as hint) {
+                    <span class="text-xs text-muted">{{ hint }}</span>
+                  }
                 </div>
 
+                <div class="form-group" style="width: 120px;">
+                  <label class="form-label" for="restockUnit">Unit</label>
+                  <select id="restockUnit" class="form-select" [(ngModel)]="restockForm.unit">
+                    @for (u of getCompatibleUnits(getIngredient(restockForm.ingredientId)?.unit); track u) {
+                      <option [value]="u">{{ u }}</option>
+                    }
+                  </select>
+                </div>
+
+                <div class="form-group flex-1">
+                  <label class="form-label" for="restockPrice">Purchase Rate (INR / {{ getIngredient(restockForm.ingredientId)?.costUnit || 'unit' }})</label>
+                  <input
+                    id="restockPrice"
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    class="form-input"
+                    [(ngModel)]="restockForm.unitPrice"
+                    placeholder="Optional new rate"
+                  />
+                </div>
+              </div>
+
+              <div class="form-row">
                 <div class="form-group flex-1">
                   <label class="form-label" for="restockStaff">Received By Staff</label>
                   <input
@@ -984,7 +1342,12 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
             <div class="modal-body">
               <div class="form-group">
                 <label class="form-label" for="adjType">Adjustment Type *</label>
-                <select id="adjType" class="form-select" [(ngModel)]="adjustForm.type">
+                <select
+                  id="adjType"
+                  class="form-select"
+                  [(ngModel)]="adjustForm.type"
+                  (ngModelChange)="onAdjustTypeChange($event)"
+                >
                   <option value="WASTAGE">Kitchen Wastage / Spoilage</option>
                   <option value="MANUAL_ADJUSTMENT">Physical Audit Stock Adjustment</option>
                   <option value="STOCK_CORRECTION">Correction of Prior Error</option>
@@ -993,7 +1356,12 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
 
               <div class="form-group">
                 <label class="form-label" for="adjIng">Ingredient *</label>
-                <select id="adjIng" class="form-select" [(ngModel)]="adjustForm.ingredientId">
+                <select
+                  id="adjIng"
+                  class="form-select"
+                  [(ngModel)]="adjustForm.ingredientId"
+                  (ngModelChange)="onAdjustIngredientChange($event)"
+                >
                   <option value="">Select an ingredient...</option>
                   @for (ing of ingredients(); track ing.id) {
                     <option [value]="ing.id">
@@ -1014,9 +1382,21 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
                     [(ngModel)]="adjustForm.delta"
                     placeholder="e.g. -2.5 for wastage, +1.0 for gain"
                   />
-                  <span class="text-xs text-muted"
-                    >Use negative numbers for deductions or wastage.</span
-                  >
+                  <span class="text-xs text-muted">
+                    Use negative numbers for deductions or wastage.
+                    @if (getAdjustConversionHint(); as adjHint) {
+                      <strong> {{ adjHint }}</strong>
+                    }
+                  </span>
+                </div>
+
+                <div class="form-group" style="width: 120px;">
+                  <label class="form-label" for="adjUnit">Unit</label>
+                  <select id="adjUnit" class="form-select" [(ngModel)]="adjustForm.unit">
+                    @for (u of getCompatibleUnits(getIngredient(adjustForm.ingredientId)?.unit); track u) {
+                      <option [value]="u">{{ u }}</option>
+                    }
+                  </select>
                 </div>
 
                 <div class="form-group flex-1">
@@ -1031,7 +1411,16 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="adjReason">Mandatory Audit Reason *</label>
+                <label class="form-label" for="adjReasonCat">Reason Category *</label>
+                <select id="adjReasonCat" class="form-select" [(ngModel)]="adjustForm.reasonCategory">
+                  @for (rc of getReasonCategoriesForType(adjustForm.type); track rc.value) {
+                    <option [value]="rc.value">{{ rc.label }}</option>
+                  }
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="adjReason">Audit Notes / Details</label>
                 <input
                   id="adjReason"
                   type="text"
@@ -1183,11 +1572,9 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
                           </td>
                           <td>
                             <select class="form-select select-sm" [(ngModel)]="it.unit">
-                              <option value="kg">kg</option>
-                              <option value="g">g</option>
-                              <option value="l">l</option>
-                              <option value="ml">ml</option>
-                              <option value="pcs">pcs</option>
+                              @for (u of getCompatibleUnits(getIngredient(it.ingredientId)?.unit); track u) {
+                                <option [value]="u">{{ u }}</option>
+                              }
                             </select>
                           </td>
                           <td class="text-sm">
@@ -1232,6 +1619,107 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
             <div class="modal-footer">
               <button class="btn btn-secondary" (click)="showRecipeModal.set(false)">Cancel</button>
               <button class="btn btn-primary" (click)="saveRecipe()">Save Recipe</button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- MODAL 5: PURCHASE PRICE HISTORY -->
+      @if (showPriceHistoryModal() && priceHistoryTarget(); as targetIng) {
+        <div class="modal-overlay" (click)="onBackdropClick($event, 'priceHistory')">
+          <div
+            class="modal-card modal-lg"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="price-history-modal-title"
+          >
+            <div class="modal-header">
+              <div>
+                <h2 id="price-history-modal-title" class="heading-card">
+                  Purchase Price History — {{ targetIng.name }}
+                </h2>
+                <p class="text-xs text-muted">
+                  Current Rate: <strong>{{ targetIng.costPerUnit | currencyInr }} / {{ targetIng.costUnit }}</strong>
+                  @if (targetIng.supplierName) {
+                    <span> • Supplier: {{ targetIng.supplierName }}</span>
+                  }
+                </p>
+              </div>
+              <button
+                class="modal-close-btn"
+                (click)="showPriceHistoryModal.set(false)"
+                aria-label="Close modal"
+              >
+                <i class="ph ph-x"></i>
+              </button>
+            </div>
+
+            <div class="modal-body">
+              @if (selectedIngredientPriceHistory().length > 0) {
+                <div class="table-container">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Date &amp; Time</th>
+                        <th>Source</th>
+                        <th>Previous Rate</th>
+                        <th>New Rate</th>
+                        <th>Change</th>
+                        <th>Note / Invoice</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (entry of selectedIngredientPriceHistory(); track entry.id) {
+                        <tr>
+                          <td class="text-sm text-muted">{{ entry.recordedAt | date: 'short' }}</td>
+                          <td><span class="badge badge-neutral">{{ entry.source }}</span></td>
+                          <td class="text-sm">
+                            @if (entry.previousPricePerUnit !== null && entry.previousPricePerUnit !== undefined) {
+                              {{ entry.previousPricePerUnit | currencyInr }}/{{ entry.unit }}
+                            } @else {
+                              <span class="text-muted">—</span>
+                            }
+                          </td>
+                          <td>
+                            <strong>{{ entry.pricePerUnit | currencyInr }}/{{ entry.unit }}</strong>
+                          </td>
+                          <td class="text-sm">
+                            @if (entry.previousPricePerUnit && entry.previousPricePerUnit > 0) {
+                              @let diff = entry.pricePerUnit - entry.previousPricePerUnit;
+                              <span
+                                [class.text-crimson]="diff > 0"
+                                [class.text-green]="diff < 0"
+                              >
+                                {{ diff > 0 ? '+' : '' }}{{ diff | currencyInr }}
+                              </span>
+                            } @else {
+                              <span class="text-muted">—</span>
+                            }
+                          </td>
+                          <td class="text-sm text-secondary">{{ entry.note || '—' }}</td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              } @else {
+                <app-empty-state
+                  icon="ph-clock-counter-clockwise"
+                  title="No Price Changes Recorded Yet"
+                  message="Purchase price history is automatically logged whenever you restock with a new rate or update an ingredient's purchase cost."
+                  [bordered]="false"
+                />
+              }
+            </div>
+
+            <div class="modal-footer">
+              <button class="btn btn-secondary" (click)="showPriceHistoryModal.set(false)">Close</button>
+              <button
+                class="btn btn-primary"
+                (click)="showPriceHistoryModal.set(false); openRestockModal(targetIng)"
+              >
+                <i class="ph ph-truck"></i> Record Restock &amp; Price
+              </button>
             </div>
           </div>
         </div>
@@ -1381,6 +1869,274 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
                   <p>No dishes found matching filter.</p>
                 </div>
               }
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- MODAL: ADD / EDIT SUPPLIER -->
+      @if (showSupplierModal()) {
+        <div class="modal-overlay" (click)="showSupplierModal.set(false)">
+          <div class="modal-card" (click)="$event.stopPropagation()" role="dialog" aria-modal="true">
+            <div class="modal-header">
+              <div>
+                <h2 class="heading-card">
+                  {{ editingSupplierId() ? 'Edit Supplier' : 'New Supplier' }}
+                </h2>
+                <p class="text-xs text-muted">Vendor contact, GSTIN, and payment terms.</p>
+              </div>
+              <button class="modal-close-btn" (click)="showSupplierModal.set(false)">
+                <i class="ph ph-x"></i>
+              </button>
+            </div>
+            <div class="modal-body">
+              <div class="form-group">
+                <label class="form-label">Supplier Name *</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  [(ngModel)]="supplierForm.name"
+                  placeholder="e.g. FreshFarm Dairy Co."
+                />
+              </div>
+              <div class="form-row">
+                <div class="form-group flex-1">
+                  <label class="form-label">Contact Person</label>
+                  <input type="text" class="form-input" [(ngModel)]="supplierForm.contact_name" />
+                </div>
+                <div class="form-group flex-1">
+                  <label class="form-label">Phone</label>
+                  <input type="text" class="form-input" [(ngModel)]="supplierForm.phone" />
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group flex-1">
+                  <label class="form-label">Email</label>
+                  <input type="email" class="form-input" [(ngModel)]="supplierForm.email" />
+                </div>
+                <div class="form-group flex-1">
+                  <label class="form-label">GSTIN</label>
+                  <input type="text" class="form-input" [(ngModel)]="supplierForm.gstin" />
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group flex-1">
+                  <label class="form-label">Payment Terms</label>
+                  <input
+                    type="text"
+                    class="form-input"
+                    [(ngModel)]="supplierForm.payment_terms"
+                    placeholder="e.g. Net 15, COD"
+                  />
+                </div>
+                <div class="form-group flex-1">
+                  <label class="form-label">Address</label>
+                  <input type="text" class="form-input" [(ngModel)]="supplierForm.address" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Notes</label>
+                <input type="text" class="form-input" [(ngModel)]="supplierForm.notes" />
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="apple-btn-secondary" (click)="showSupplierModal.set(false)">
+                Cancel
+              </button>
+              <button
+                class="apple-btn-primary"
+                [disabled]="isSavingOps()"
+                (click)="saveSupplier()"
+              >
+                {{ editingSupplierId() ? 'Update Supplier' : 'Create Supplier' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- MODAL: PAY SUPPLIER -->
+      @if (showPaySupplierModal() && paySupplierTarget(); as targetSup) {
+        <div class="modal-overlay" (click)="showPaySupplierModal.set(false)">
+          <div class="modal-card" (click)="$event.stopPropagation()" role="dialog" aria-modal="true">
+            <div class="modal-header">
+              <div>
+                <h2 class="heading-card">Pay Supplier: {{ targetSup.name }}</h2>
+                <p class="text-xs text-muted">
+                  Current Balance: {{ targetSup.balance_paise / 100 | currencyInr }}
+                </p>
+              </div>
+              <button class="modal-close-btn" (click)="showPaySupplierModal.set(false)">
+                <i class="ph ph-x"></i>
+              </button>
+            </div>
+            <div class="modal-body">
+              <div class="form-row">
+                <div class="form-group flex-1">
+                  <label class="form-label">Amount (₹) *</label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    class="form-input"
+                    [(ngModel)]="paySupplierForm.amountRupees"
+                  />
+                </div>
+                <div class="form-group flex-1">
+                  <label class="form-label">Payment Method</label>
+                  <select class="form-select" [(ngModel)]="paySupplierForm.payment_method">
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="UPI">UPI</option>
+                    <option value="CASH">Cash</option>
+                    <option value="CARD">Card</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Reference Number</label>
+                <input
+                  type="text"
+                  class="form-input"
+                  [(ngModel)]="paySupplierForm.reference_number"
+                  placeholder="UTR / Cheque / Receipt #"
+                />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Notes</label>
+                <input type="text" class="form-input" [(ngModel)]="paySupplierForm.notes" />
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="apple-btn-secondary" (click)="showPaySupplierModal.set(false)">
+                Cancel
+              </button>
+              <button
+                class="apple-btn-primary"
+                [disabled]="isSavingOps()"
+                (click)="submitSupplierPayment()"
+              >
+                Record Payment
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- MODAL: CREATE PURCHASE ORDER -->
+      @if (showPoModal()) {
+        <div class="modal-overlay" (click)="showPoModal.set(false)">
+          <div
+            class="modal-card modal-lg"
+            (click)="$event.stopPropagation()"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div class="modal-header">
+              <div>
+                <h2 class="heading-card">New Purchase Order</h2>
+                <p class="text-xs text-muted">
+                  Order ingredients from a supplier; receiving updates stock and supplier balance.
+                </p>
+              </div>
+              <button class="modal-close-btn" (click)="showPoModal.set(false)">
+                <i class="ph ph-x"></i>
+              </button>
+            </div>
+            <div class="modal-body">
+              <div class="form-row">
+                <div class="form-group flex-1">
+                  <label class="form-label">Supplier *</label>
+                  <select class="form-select" [(ngModel)]="poForm.supplier_id">
+                    <option value="">Select supplier...</option>
+                    @for (sup of suppliers(); track sup.id) {
+                      <option [value]="sup.id">{{ sup.name }}</option>
+                    }
+                  </select>
+                </div>
+                <div class="form-group flex-1">
+                  <label class="form-label">Status</label>
+                  <select class="form-select" [(ngModel)]="poForm.status">
+                    <option value="ORDERED">Ordered</option>
+                    <option value="DRAFT">Draft</option>
+                  </select>
+                </div>
+                <div class="form-group flex-1">
+                  <label class="form-label">Tax (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    class="form-input"
+                    [(ngModel)]="poForm.taxRupees"
+                  />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <div class="row-actions" style="justify-content: space-between; margin-bottom: 8px;">
+                  <label class="form-label" style="margin: 0;">Order Items *</label>
+                  <button type="button" class="apple-btn-secondary btn-xs" (click)="addPoLine()">
+                    <i class="ph ph-plus"></i> Add Item
+                  </button>
+                </div>
+                @for (line of poForm.items; track $index) {
+                  <div class="form-row" style="align-items: center; margin-bottom: 8px;">
+                    <select
+                      class="form-select flex-1"
+                      [(ngModel)]="line.inventory_item_id"
+                      (ngModelChange)="onPoItemSelected(line)"
+                    >
+                      <option value="">Select ingredient...</option>
+                      @for (ing of ingredients(); track ing.id) {
+                        <option [value]="ing.id">{{ ing.name }} ({{ ing.unit }})</option>
+                      }
+                    </select>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      class="form-input"
+                      style="width: 110px;"
+                      placeholder="Qty"
+                      [(ngModel)]="line.quantity_ordered"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      class="form-input"
+                      style="width: 120px;"
+                      placeholder="Unit ₹"
+                      [(ngModel)]="line.unitCostRupees"
+                    />
+                    @if (poForm.items.length > 1) {
+                      <button
+                        type="button"
+                        class="icon-btn"
+                        (click)="removePoLine($index)"
+                        title="Remove line"
+                      >
+                        <i class="ph ph-trash"></i>
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Notes</label>
+                <input type="text" class="form-input" [(ngModel)]="poForm.notes" />
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="apple-btn-secondary" (click)="showPoModal.set(false)">Cancel</button>
+              <button
+                class="apple-btn-primary"
+                [disabled]="isSavingOps()"
+                (click)="createPurchaseOrder()"
+              >
+                Create Purchase Order
+              </button>
             </div>
           </div>
         </div>
@@ -3023,11 +3779,75 @@ type InventoryTab = 'INGREDIENTS' | 'RECIPES' | 'LEDGER';
           transform: translateX(0);
         }
       }
+
+      .low-stock-alert-banner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+        padding: 12px 16px;
+        background: #fffbeb;
+        border: 1px solid #fcd34d;
+        border-radius: 14px;
+      }
+      .alert-banner-left {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+      }
+      .alert-banner-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        background: #fef3c7;
+        color: #d97706;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.2rem;
+        flex-shrink: 0;
+      }
+      .alert-banner-title {
+        display: block;
+        font-size: 0.875rem;
+        color: #92400e;
+        margin-bottom: 6px;
+      }
+      .alert-banner-items {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+      .alert-item-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 9px;
+        border-radius: 999px;
+        border: 1px solid #fcd34d;
+        background: #ffffff;
+        color: #92400e;
+        font-size: 0.75rem;
+        cursor: pointer;
+        transition: all 150ms ease;
+
+        &:hover {
+          background: #fef3c7;
+        }
+        &.is-out {
+          border-color: #fca5a5;
+          color: #b91c1c;
+          background: #fef2f2;
+        }
+      }
     `,
   ],
 })
 export class InventoryComponent {
   private dataService = inject(RestaurantDataService);
+  private api = inject(ApiClientService);
   private mock = this.dataService;
   private toastService = inject(ToastService);
 
@@ -3066,6 +3886,20 @@ export class InventoryComponent {
   readonly showRecipeModal = signal<boolean>(false);
   readonly editingRecipeId = signal<string | null>(null);
 
+  readonly showPriceHistoryModal = signal<boolean>(false);
+  readonly priceHistoryTarget = signal<Ingredient | null>(null);
+  readonly selectedIngredientPriceHistory = computed(() => {
+    const target = this.priceHistoryTarget();
+    if (!target) return [];
+    return this.dataService.purchasePriceHistory()[target.id] || [];
+  });
+
+  readonly lowStockAlerts = computed(() =>
+    this.ingredients()
+      .filter((i) => i.isActive !== false && i.currentStock <= i.minThreshold)
+      .sort((a, b) => a.currentStock - b.currentStock),
+  );
+
   // Dish Picker Drawer State (for Recipe Formulation)
   showDishPickerDrawer = false;
   readonly dishPickerSearch = signal<string>('');
@@ -3096,17 +3930,36 @@ export class InventoryComponent {
     supplierName: '',
   };
 
-  restockForm = {
+  restockForm: {
+    ingredientId: string;
+    quantity: number;
+    unit: MeasurementUnit;
+    unitPrice: number | null;
+    staffName: string;
+    reason: string;
+  } = {
     ingredientId: '',
     quantity: 0,
+    unit: 'kg',
+    unitPrice: null,
     staffName: 'Inventory Supervisor',
     reason: '',
   };
 
-  adjustForm = {
+  adjustForm: {
+    ingredientId: string;
+    type: StockMovementType;
+    delta: number;
+    unit: MeasurementUnit;
+    reasonCategory: string;
+    staffName: string;
+    reason: string;
+  } = {
     ingredientId: '',
-    type: 'WASTAGE' as StockMovementType,
+    type: 'WASTAGE',
     delta: 0,
+    unit: 'kg',
+    reasonCategory: 'SPOILAGE',
     staffName: 'Chef De Cuisine',
     reason: '',
   };
@@ -3358,15 +4211,90 @@ export class InventoryComponent {
     this.showIngredientModal.set(false);
   }
 
+  getCompatibleUnits(baseUnit?: MeasurementUnit): MeasurementUnit[] {
+    if (!baseUnit) return ['kg', 'g', 'l', 'ml', 'pcs'];
+    if (baseUnit === 'kg' || baseUnit === 'g') return ['kg', 'g'];
+    if (baseUnit === 'l' || baseUnit === 'ml') return ['l', 'ml'];
+    return ['pcs'];
+  }
+
+  formatSecondaryUnit(qty: number, unit: MeasurementUnit): string | null {
+    if (unit === 'kg') return `${convertUnit(qty, 'kg', 'g')} g`;
+    if (unit === 'l') return `${convertUnit(qty, 'l', 'ml')} ml`;
+    return null;
+  }
+
+  getRestockConversionHint(): string | null {
+    const ing = this.getIngredient(this.restockForm.ingredientId);
+    if (!ing || !this.restockForm.quantity || this.restockForm.quantity <= 0) return null;
+    if (this.restockForm.unit === ing.unit) return null;
+    try {
+      const converted = convertUnit(this.restockForm.quantity, this.restockForm.unit, ing.unit);
+      return `= ${converted} ${ing.unit} (base unit)`;
+    } catch {
+      return null;
+    }
+  }
+
+  getAdjustConversionHint(): string | null {
+    const ing = this.getIngredient(this.adjustForm.ingredientId);
+    if (!ing || !this.adjustForm.delta) return null;
+    if (this.adjustForm.unit === ing.unit) return null;
+    try {
+      const absConverted = convertUnit(Math.abs(this.adjustForm.delta), this.adjustForm.unit, ing.unit);
+      const signed = this.adjustForm.delta < 0 ? -absConverted : absConverted;
+      return `(= ${signed > 0 ? '+' : ''}${signed} ${ing.unit})`;
+    } catch {
+      return null;
+    }
+  }
+
+  getReasonCategoriesForType(type: StockMovementType): { value: string; label: string }[] {
+    if (type === 'WASTAGE') {
+      return [
+        { value: 'SPOILAGE', label: 'Spoilage / Rotting' },
+        { value: 'EXPIRY', label: 'Expired Shelf Life' },
+        { value: 'SPILLAGE', label: 'Kitchen Spillage / Breakage' },
+        { value: 'PREPARATION_WASTE', label: 'Preparation / Trimming Waste' },
+        { value: 'QUALITY_REJECTION', label: 'Quality Rejection' },
+        { value: 'OTHER', label: 'Other Operational Waste' },
+      ];
+    }
+    return [
+      { value: 'PHYSICAL_COUNT', label: 'Physical Audit Count Variance' },
+      { value: 'KITCHEN_RETURN', label: 'Unused Kitchen Return' },
+      { value: 'DAMAGED_PACKAGING', label: 'Damaged Packaging' },
+      { value: 'ENTRY_CORRECTION', label: 'Prior Entry Correction' },
+      { value: 'OTHER', label: 'Other Adjustment' },
+    ];
+  }
+
+  openPriceHistoryModal(ing: Ingredient): void {
+    this.priceHistoryTarget.set(ing);
+    this.dataService.loadPurchasePriceHistory(ing.id);
+    this.showPriceHistoryModal.set(true);
+  }
+
   // --- Restock Workflows ---
   openRestockModal(targetIng?: Ingredient): void {
+    const ing = targetIng || this.ingredients()[0];
     this.restockForm = {
-      ingredientId: targetIng ? targetIng.id : this.ingredients()[0]?.id || '',
+      ingredientId: ing ? ing.id : '',
       quantity: 5,
+      unit: ing ? ing.unit : 'kg',
+      unitPrice: ing ? ing.costPerUnit : null,
       staffName: 'Staff',
       reason: '',
     };
     this.showRestockModal.set(true);
+  }
+
+  onRestockIngredientChange(id: string): void {
+    const ing = this.getIngredient(id);
+    if (ing) {
+      this.restockForm.unit = ing.unit;
+      this.restockForm.unitPrice = ing.costPerUnit;
+    }
   }
 
   quickRestock(ing: Ingredient): void {
@@ -3384,19 +4312,33 @@ export class InventoryComponent {
     }
 
     const ing = this.getIngredient(this.restockForm.ingredientId);
+    if (!ing) return;
+
+    let baseQty = this.restockForm.quantity;
+    try {
+      baseQty = convertUnit(this.restockForm.quantity, this.restockForm.unit, ing.unit);
+    } catch (e: any) {
+      this.toastService.error(e?.message || 'Incompatible unit selected');
+      return;
+    }
+
     const res = this.mock.adjustStock({
       ingredientId: this.restockForm.ingredientId,
-      delta: this.restockForm.quantity,
+      delta: baseQty,
       type: 'RESTOCK',
       reason:
         this.restockForm.reason.trim() ||
-        `Restock delivery (${this.restockForm.quantity} ${ing?.unit})`,
+        `Restock delivery (${this.restockForm.quantity} ${this.restockForm.unit})`,
       staffName: this.restockForm.staffName.trim() || 'Staff',
+      unitPrice:
+        this.restockForm.unitPrice !== null && this.restockForm.unitPrice >= 0
+          ? Number(this.restockForm.unitPrice)
+          : undefined,
     });
 
     if (res.success) {
       this.toastService.success(
-        `Restocked ${this.restockForm.quantity} ${ing?.unit} of ${ing?.name}`,
+        `Restocked ${this.restockForm.quantity} ${this.restockForm.unit} of ${ing.name}`,
       );
       this.showRestockModal.set(false);
     } else {
@@ -3406,14 +4348,29 @@ export class InventoryComponent {
 
   // --- Adjustment / Wastage Workflows ---
   openAdjustmentModal(targetIng?: Ingredient): void {
+    const ing = targetIng || this.ingredients()[0];
     this.adjustForm = {
-      ingredientId: targetIng ? targetIng.id : this.ingredients()[0]?.id || '',
+      ingredientId: ing ? ing.id : '',
       type: 'WASTAGE',
       delta: -1,
+      unit: ing ? ing.unit : 'kg',
+      reasonCategory: 'SPOILAGE',
       staffName: 'Chef De Cuisine',
       reason: '',
     };
     this.showAdjustmentModal.set(true);
+  }
+
+  onAdjustIngredientChange(id: string): void {
+    const ing = this.getIngredient(id);
+    if (ing) {
+      this.adjustForm.unit = ing.unit;
+    }
+  }
+
+  onAdjustTypeChange(type: StockMovementType): void {
+    const cats = this.getReasonCategoriesForType(type);
+    this.adjustForm.reasonCategory = cats[0]?.value || 'OTHER';
   }
 
   quickAdjust(ing: Ingredient): void {
@@ -3429,25 +4386,35 @@ export class InventoryComponent {
       this.toastService.warning('Quantity delta cannot be zero.');
       return;
     }
-    if (!this.adjustForm.reason.trim()) {
-      this.toastService.warning(
-        'A documented reason is mandatory for all manual adjustments and wastage.',
-      );
-      return;
-    }
 
     const ing = this.getIngredient(this.adjustForm.ingredientId);
+    if (!ing) return;
+
+    let baseAbsQty = Math.abs(this.adjustForm.delta);
+    try {
+      baseAbsQty = convertUnit(baseAbsQty, this.adjustForm.unit, ing.unit);
+    } catch (e: any) {
+      this.toastService.error(e?.message || 'Incompatible unit selected');
+      return;
+    }
+    const baseDelta = this.adjustForm.delta < 0 ? -baseAbsQty : baseAbsQty;
+
+    const note = this.adjustForm.reason.trim();
+    const combinedReason = note
+      ? `${this.adjustForm.reasonCategory} - ${note}`
+      : this.adjustForm.reasonCategory;
+
     const res = this.mock.adjustStock({
       ingredientId: this.adjustForm.ingredientId,
-      delta: this.adjustForm.delta,
+      delta: baseDelta,
       type: this.adjustForm.type,
-      reason: this.adjustForm.reason.trim(),
+      reason: combinedReason,
       staffName: this.adjustForm.staffName.trim() || 'Staff',
     });
 
     if (res.success) {
       this.toastService.success(
-        `Recorded ${this.formatMovementType(this.adjustForm.type)} for ${ing?.name}`,
+        `Recorded ${this.formatMovementType(this.adjustForm.type)} for ${ing.name}`,
       );
       this.showAdjustmentModal.set(false);
     } else {
@@ -3568,6 +4535,7 @@ export class InventoryComponent {
       if (modalType === 'restock') this.showRestockModal.set(false);
       if (modalType === 'adjust') this.showAdjustmentModal.set(false);
       if (modalType === 'recipe') this.showRecipeModal.set(false);
+      if (modalType === 'priceHistory') this.showPriceHistoryModal.set(false);
     }
   }
 
@@ -3605,5 +4573,270 @@ export class InventoryComponent {
     if ((event.target as HTMLElement).classList.contains('drawer-overlay')) {
       this.showDishPickerDrawer = false;
     }
+  }
+
+  // =========================================================================
+  // Phase 8: Suppliers & Purchase Orders
+  // =========================================================================
+  readonly suppliers = signal<SupplierDto[]>([]);
+  readonly purchaseOrders = signal<PurchaseOrderDto[]>([]);
+  readonly supplierSearch = signal<string>('');
+  readonly poStatusFilter = signal<string>('ALL');
+  readonly isSavingOps = signal<boolean>(false);
+
+  readonly showSupplierModal = signal<boolean>(false);
+  readonly editingSupplierId = signal<string | null>(null);
+  supplierForm = {
+    name: '',
+    contact_name: '',
+    phone: '',
+    email: '',
+    address: '',
+    gstin: '',
+    payment_terms: '',
+    notes: '',
+  };
+
+  readonly showPaySupplierModal = signal<boolean>(false);
+  readonly paySupplierTarget = signal<SupplierDto | null>(null);
+  paySupplierForm = {
+    amountRupees: 0,
+    payment_method: 'BANK_TRANSFER',
+    reference_number: '',
+    notes: '',
+  };
+
+  readonly showPoModal = signal<boolean>(false);
+  poForm: {
+    supplier_id: string;
+    status: 'DRAFT' | 'ORDERED';
+    taxRupees: number;
+    notes: string;
+    items: { inventory_item_id: string; quantity_ordered: number; unitCostRupees: number }[];
+  } = {
+    supplier_id: '',
+    status: 'ORDERED',
+    taxRupees: 0,
+    notes: '',
+    items: [{ inventory_item_id: '', quantity_ordered: 1, unitCostRupees: 0 }],
+  };
+
+  readonly filteredSuppliers = computed(() => {
+    const q = this.supplierSearch().trim().toLowerCase();
+    return this.suppliers().filter(
+      (s) =>
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        (s.phone || '').toLowerCase().includes(q) ||
+        (s.gstin || '').toLowerCase().includes(q),
+    );
+  });
+
+  readonly filteredPurchaseOrders = computed(() => {
+    const st = this.poStatusFilter();
+    return this.purchaseOrders().filter((po) => st === 'ALL' || po.status === st);
+  });
+
+  loadSuppliers(): void {
+    this.api.get<SupplierDto[]>('/suppliers').subscribe({
+      next: (list) => this.suppliers.set(list || []),
+      error: (err) => this.toastService.error(err?.message || 'Failed to load suppliers'),
+    });
+  }
+
+  loadPurchaseOrders(): void {
+    this.api.get<PurchaseOrderDto[]>('/purchase-orders').subscribe({
+      next: (list) => this.purchaseOrders.set(list || []),
+      error: (err) => this.toastService.error(err?.message || 'Failed to load purchase orders'),
+    });
+  }
+
+  getSupplierName(supplierId: string): string {
+    return this.suppliers().find((s) => s.id === supplierId)?.name || supplierId;
+  }
+
+  openSupplierModal(sup?: SupplierDto): void {
+    if (sup) {
+      this.editingSupplierId.set(sup.id);
+      this.supplierForm = {
+        name: sup.name,
+        contact_name: sup.contact_name || '',
+        phone: sup.phone || '',
+        email: sup.email || '',
+        address: sup.address || '',
+        gstin: sup.gstin || '',
+        payment_terms: sup.payment_terms || '',
+        notes: sup.notes || '',
+      };
+    } else {
+      this.editingSupplierId.set(null);
+      this.supplierForm = {
+        name: '',
+        contact_name: '',
+        phone: '',
+        email: '',
+        address: '',
+        gstin: '',
+        payment_terms: '',
+        notes: '',
+      };
+    }
+    this.showSupplierModal.set(true);
+  }
+
+  saveSupplier(): void {
+    if (!this.supplierForm.name.trim()) {
+      this.toastService.error('Supplier name is required');
+      return;
+    }
+    this.isSavingOps.set(true);
+    const id = this.editingSupplierId();
+    const payload = {
+      name: this.supplierForm.name.trim(),
+      contact_name: this.supplierForm.contact_name.trim() || null,
+      phone: this.supplierForm.phone.trim() || null,
+      email: this.supplierForm.email.trim() || null,
+      address: this.supplierForm.address.trim() || null,
+      gstin: this.supplierForm.gstin.trim() || null,
+      payment_terms: this.supplierForm.payment_terms.trim() || null,
+      notes: this.supplierForm.notes.trim() || null,
+    };
+    const req$ = id
+      ? this.api.put<SupplierDto>(`/suppliers/${id}`, payload)
+      : this.api.post<SupplierDto>('/suppliers', payload);
+    req$.subscribe({
+      next: () => {
+        this.isSavingOps.set(false);
+        this.showSupplierModal.set(false);
+        this.toastService.success(id ? 'Supplier updated' : 'Supplier created');
+        this.loadSuppliers();
+      },
+      error: (err) => {
+        this.isSavingOps.set(false);
+        this.toastService.error(err?.message || 'Failed to save supplier');
+      },
+    });
+  }
+
+  openPaySupplierModal(sup: SupplierDto): void {
+    this.paySupplierTarget.set(sup);
+    this.paySupplierForm = {
+      amountRupees: Math.max(0, sup.balance_paise / 100),
+      payment_method: 'BANK_TRANSFER',
+      reference_number: '',
+      notes: '',
+    };
+    this.showPaySupplierModal.set(true);
+  }
+
+  submitSupplierPayment(): void {
+    const target = this.paySupplierTarget();
+    const amountPaise = Math.round((this.paySupplierForm.amountRupees || 0) * 100);
+    if (!target || amountPaise <= 0) {
+      this.toastService.error('Enter a valid payment amount');
+      return;
+    }
+    this.isSavingOps.set(true);
+    this.api
+      .post<SupplierDto>(`/suppliers/${target.id}/pay`, {
+        amount_paise: amountPaise,
+        payment_method: this.paySupplierForm.payment_method,
+        reference_number: this.paySupplierForm.reference_number.trim() || null,
+        notes: this.paySupplierForm.notes.trim() || null,
+      })
+      .subscribe({
+        next: () => {
+          this.isSavingOps.set(false);
+          this.showPaySupplierModal.set(false);
+          this.toastService.success('Supplier payment recorded');
+          this.loadSuppliers();
+        },
+        error: (err) => {
+          this.isSavingOps.set(false);
+          this.toastService.error(err?.message || 'Failed to record payment');
+        },
+      });
+  }
+
+  openPoModal(): void {
+    this.poForm = {
+      supplier_id: this.suppliers()[0]?.id || '',
+      status: 'ORDERED',
+      taxRupees: 0,
+      notes: '',
+      items: [{ inventory_item_id: '', quantity_ordered: 1, unitCostRupees: 0 }],
+    };
+    this.showPoModal.set(true);
+  }
+
+  addPoLine(): void {
+    this.poForm.items.push({ inventory_item_id: '', quantity_ordered: 1, unitCostRupees: 0 });
+  }
+
+  removePoLine(idx: number): void {
+    this.poForm.items.splice(idx, 1);
+  }
+
+  onPoItemSelected(line: { inventory_item_id: string; unitCostRupees: number }): void {
+    const ing = this.ingredients().find((i) => i.id === line.inventory_item_id);
+    if (ing && !line.unitCostRupees) {
+      line.unitCostRupees = ing.costPerUnit || 0;
+    }
+  }
+
+  createPurchaseOrder(): void {
+    if (!this.poForm.supplier_id) {
+      this.toastService.error('Select a supplier');
+      return;
+    }
+    const validItems = this.poForm.items.filter(
+      (i) => i.inventory_item_id && i.quantity_ordered > 0,
+    );
+    if (validItems.length === 0) {
+      this.toastService.error('Add at least one valid item');
+      return;
+    }
+    this.isSavingOps.set(true);
+    this.api
+      .post<PurchaseOrderDto>('/purchase-orders', {
+        supplier_id: this.poForm.supplier_id,
+        status: this.poForm.status,
+        tax_paise: Math.round((this.poForm.taxRupees || 0) * 100),
+        notes: this.poForm.notes.trim() || null,
+        items: validItems.map((i) => ({
+          inventory_item_id: i.inventory_item_id,
+          quantity_ordered: Number(i.quantity_ordered),
+          unit_cost_paise: Math.round((i.unitCostRupees || 0) * 100),
+        })),
+      })
+      .subscribe({
+        next: () => {
+          this.isSavingOps.set(false);
+          this.showPoModal.set(false);
+          this.toastService.success('Purchase order created');
+          this.loadPurchaseOrders();
+        },
+        error: (err) => {
+          this.isSavingOps.set(false);
+          this.toastService.error(err?.message || 'Failed to create purchase order');
+        },
+      });
+  }
+
+  receivePurchaseOrder(po: PurchaseOrderDto): void {
+    this.isSavingOps.set(true);
+    this.api.post<PurchaseOrderDto>(`/purchase-orders/${po.id}/receive`, {}).subscribe({
+      next: () => {
+        this.isSavingOps.set(false);
+        this.toastService.success(`PO ${po.po_number} received & stock updated`);
+        this.loadPurchaseOrders();
+        this.loadSuppliers();
+        this.dataService.loadInventory();
+      },
+      error: (err) => {
+        this.isSavingOps.set(false);
+        this.toastService.error(err?.message || 'Failed to receive purchase order');
+      },
+    });
   }
 }

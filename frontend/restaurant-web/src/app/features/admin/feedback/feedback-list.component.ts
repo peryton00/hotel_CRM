@@ -21,7 +21,7 @@ import { EmptyStateComponent } from '../../../shared/components/empty-state/empt
         <div class="rating-kpi-badge">
           <i class="ph ph-star text-gold"></i>
           <span class="rating-val">{{ averageRating() }} / 5.0</span>
-          <span class="rating-count">(1,420 Verified Reviews)</span>
+          <span class="rating-count">({{ feedbacks().length }} Verified Reviews)</span>
         </div>
       </div>
 

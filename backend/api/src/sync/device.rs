@@ -214,7 +214,9 @@ async fn apply(pool: &PgPool, request: SyncRequest) -> Result<Value, sqlx::Error
             if let Some(table) = table {
                 sqlx::query("INSERT INTO tables(id,restaurant_id,number,capacity,section,qr_token,qr_code_identifier,status,ordering_enabled,current_seating_session_id)
                     SELECT t.id,t.restaurant_id,t.number,t.capacity,t.section,t.qr_token,t.qr_code_identifier,t.status,t.ordering_enabled,t.current_seating_session_id FROM jsonb_populate_record(NULL::tables,$1) t
-                    ON CONFLICT(id) DO UPDATE SET number=excluded.number,capacity=excluded.capacity,section=excluded.section,qr_token=excluded.qr_token,qr_code_identifier=excluded.qr_code_identifier,status=excluded.status,ordering_enabled=excluded.ordering_enabled,current_seating_session_id=excluded.current_seating_session_id")
+                    ON CONFLICT(id) DO UPDATE SET number=excluded.number,capacity=excluded.capacity,section=excluded.section,qr_token=excluded.qr_token,qr_code_identifier=excluded.qr_code_identifier,status=excluded.status,ordering_enabled=excluded.ordering_enabled,current_seating_session_id=excluded.current_seating_session_id,
+                    active_order_id=CASE WHEN excluded.current_seating_session_id IS DISTINCT FROM tables.current_seating_session_id OR excluded.status='AVAILABLE' THEN NULL ELSE tables.active_order_id END,
+                    assigned_staff_id=CASE WHEN excluded.current_seating_session_id IS DISTINCT FROM tables.current_seating_session_id OR excluded.status='AVAILABLE' THEN NULL ELSE tables.assigned_staff_id END")
                     .bind(table).execute(pool).await?;
             } else {
                 sqlx::query("UPDATE tables SET ordering_enabled=false,status='AVAILABLE',current_seating_session_id=NULL WHERE id=$1").bind(id).execute(pool).await?;
@@ -505,6 +507,18 @@ async fn apply_event(pool: &PgPool, event: &OutboxRow) -> Result<(), sqlx::Error
             } else {
                 sqlx::query("UPDATE orders o SET status='completed',payment_status='paid',payment_method=p.payment_method,settled_at=p.settled_at,updated_at=now() FROM payments p WHERE p.id=$1 AND o.id=p.order_id")
                     .bind(event.aggregate_id).execute(&mut *tx).await?;
+                if let Some(session) = payment.get("closed_session_id").and_then(Value::as_str) {
+                    // A replay may arrive after this table has been seated again.
+                    sqlx::query("UPDATE tables t SET status='AVAILABLE', active_order_id=NULL,
+                        current_seating_session_id=NULL, assigned_staff_id=NULL, updated_at=now()
+                        FROM orders o JOIN payments p ON p.order_id=o.id
+                        WHERE p.id=$1 AND t.restaurant_id=o.restaurant_id AND t.id=o.table_id
+                        AND o.seating_session_id::text=$2 AND t.current_seating_session_id::text=$2
+                        AND NOT EXISTS (SELECT 1 FROM orders sibling WHERE sibling.restaurant_id=t.restaurant_id
+                          AND sibling.seating_session_id::text=$2 AND lower(sibling.status::text)<>'cancelled'
+                          AND lower(sibling.payment_status::text) NOT IN ('paid','refunded'))")
+                        .bind(event.aggregate_id).bind(session).execute(&mut *tx).await?;
+                }
             }
         }
         "REFUND_REQUESTED" | "REFUND_STATUS_UPDATED" => {

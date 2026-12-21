@@ -9,7 +9,6 @@ import { dynaura } from "dynaura";
 import type { MenuCategory, MenuItem, TableInfo } from "@/lib/types";
 import { CustomerAccountDrawer, AccountButton } from "@/components/CustomerAccountDrawer";
 import {
-  ForkKnife,
   MagnifyingGlass,
   X,
   BowlFood,
@@ -20,9 +19,6 @@ import {
   Sun,
   Moon,
   ShoppingCart,
-  Armchair,
-  Lock,
-  ArrowsClockwise,
 } from "@phosphor-icons/react";
 
 const fmt = (paise: number) => `₹${(paise / 100).toFixed(0)}`;
@@ -39,7 +35,7 @@ export default function MenuClient({
   token: string;
 }) {
   const { selectSession, add, update, items: cartItems, count, total } = useCart();
-  const [menuItems, setMenuItems] = useState<MenuItem[]>(items);
+  const [menuItems] = useState<MenuItem[]>(items);
   const [activeCat, setActiveCat] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState<"all" | "veg" | "non-veg">(
@@ -52,6 +48,9 @@ export default function MenuClient({
     (table.status || "AVAILABLE").toUpperCase(),
   );
   const [isPosOnline, setIsPosOnline] = useState<boolean>(table.is_pos_online ?? true);
+  const [restaurantStatus, setRestaurantStatus] = useState<string>(
+    (table.restaurant_status || "ONLINE").toUpperCase(),
+  );
   const [seatingSessionId, setSeatingSessionId] = useState<string | undefined>(
     table.current_seating_session_id,
   );
@@ -62,20 +61,43 @@ export default function MenuClient({
     prevStatusRef.current = (tableStatus || '').toUpperCase();
   }, [tableStatus]);
 
-  const [isCheckingTable, setIsCheckingTable] = useState(false);
   const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [orderingEnabled, setOrderingEnabled] = useState(table.ordering_enabled);
-  const isTableSeated =
-    (tableStatus || '').toUpperCase() === "OCCUPIED" && isPosOnline && Boolean(seatingSessionId) && orderingEnabled !== false;
+  const isOfflineOrUnavailable = !isPosOnline || restaurantStatus === "OFFLINE";
+  const isKitchenClosed = orderingEnabled === false;
+  const isUnseated =
+    (tableStatus || '').toUpperCase() !== "OCCUPIED" || !seatingSessionId;
+  const isTableSeated = !isOfflineOrUnavailable && !isKitchenClosed && !isUnseated;
+
+  const getOrderingDisabledReason = () => {
+    if (isOfflineOrUnavailable) {
+      return {
+        title: "Restaurant Offline",
+        description: "Our digital ordering system is currently unavailable. Please call staff to place your order directly.",
+      };
+    }
+    if (isKitchenClosed) {
+      return {
+        title: "Kitchen Closed",
+        description: "The kitchen is not accepting new digital orders right now. Please check with your server.",
+      };
+    }
+    return {
+      title: `Table ${table.table_number || token} Unseated`,
+      description: "Please ask our floor captain to open your dining table before adding dishes.",
+    };
+  };
 
   const checkStatusNow = async (silent = false) => {
-    setIsCheckingTable(true);
     try {
       const res = await getTable(token);
       if (res?.data?.is_pos_online !== undefined) {
         setIsPosOnline(Boolean(res.data.is_pos_online));
+      }
+      if (res?.data?.restaurant_status) {
+        setRestaurantStatus(String(res.data.restaurant_status).toUpperCase());
       }
       if (res?.data) setOrderingEnabled(res.data.ordering_enabled);
       const newStatus = res?.data?.status ? res.data.status.toUpperCase() : undefined;
@@ -107,8 +129,6 @@ export default function MenuClient({
           description: "Could not reach server to check table status.",
         });
       }
-    } finally {
-      setIsCheckingTable(false);
     }
   };
 
@@ -164,7 +184,7 @@ export default function MenuClient({
           service_charge_rate: table.service_charge_rate ?? 0.0,
           restaurant_phone: table.restaurant_phone,
           is_pos_online: isPosOnline,
-          restaurant_status: table.restaurant_status ?? "ONLINE",
+          restaurant_status: restaurantStatus,
         }),
       );
     } catch {}
@@ -321,16 +341,16 @@ export default function MenuClient({
           )}
         </div>
 
-        {/* Offline Restaurant Banner */}
-        {!isPosOnline && (
+        {/* Offline / Kitchen Closed Restaurant Banner */}
+        {isOfflineOrUnavailable ? (
           <div className="mt-2.5 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/40 flex items-start gap-2.5 text-xs">
             <span className="w-2 h-2 rounded-full bg-amber-500 mt-1 shrink-0 animate-pulse" />
             <div className="flex-1 min-w-0">
               <div className="font-bold text-amber-900 dark:text-amber-200 text-[11px] uppercase tracking-wide">
-                Digital Ordering Paused (Kitchen Offline)
+                Ordering Unavailable (Restaurant Offline)
               </div>
               <p className="text-[11px] text-amber-800/90 dark:text-amber-300/80 leading-relaxed mt-0.5">
-                Our restaurant kitchen system is currently offline. Please call staff to place your order directly.
+                Our restaurant system is currently offline and cannot receive digital orders. Please call staff to place your order directly.
               </p>
             </div>
             {table.restaurant_phone ? (
@@ -342,7 +362,27 @@ export default function MenuClient({
               </a>
             ) : null}
           </div>
-        )}
+        ) : isKitchenClosed ? (
+          <div className="mt-2.5 px-3 py-2 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-800/40 flex items-start gap-2.5 text-xs">
+            <span className="w-2 h-2 rounded-full bg-red-500 mt-1 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="font-bold text-red-900 dark:text-red-200 text-[11px] uppercase tracking-wide">
+                Kitchen Closed • Ordering Paused
+              </div>
+              <p className="text-[11px] text-red-800/90 dark:text-red-300/80 leading-relaxed mt-0.5">
+                The kitchen is not accepting new digital orders right now. Please check with our floor staff for assistance.
+              </p>
+            </div>
+            {table.restaurant_phone ? (
+              <a
+                href={`tel:${table.restaurant_phone}`}
+                className="px-2.5 py-1 rounded-lg bg-red-200/80 dark:bg-red-900/60 text-red-950 dark:text-red-100 font-bold text-[10px] shrink-0 hover:bg-red-300 transition-colors"
+              >
+                Call Staff
+              </a>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* Veg / Non-Veg Filter Chips */}
         <div className="flex items-center gap-2 mt-3 pt-2 border-t border-neutral-100 dark:border-white/5 overflow-x-auto no-scrollbar">
@@ -553,16 +593,15 @@ export default function MenuClient({
                         <div className="absolute -bottom-2.5 inset-x-2 flex justify-center">
                           {qty === 0 ? (
                             <button
+                              disabled={!isTableSeated}
                               onClick={() => {
                                 if (!isTableSeated) {
-                                  dynaura.warning({
-                                    title: `Table ${table.table_number || token} Unseated`,
-                                    description: 'Please ask our floor captain to open your dining table before adding dishes.',
-                                  });
+                                  dynaura.warning(getOrderingDisabledReason());
                                   return;
                                 }
                                 add(item);
                               }}
+                              title={!isTableSeated ? getOrderingDisabledReason().title : undefined}
                               className={`w-full max-w-[100px] ${
                                 !isTableSeated
                                   ? 'bg-neutral-100 dark:bg-white/10 text-neutral-500 dark:text-neutral-400 border-neutral-300/80 dark:border-white/10 cursor-not-allowed'
@@ -590,12 +629,10 @@ export default function MenuClient({
                                 {qty}
                               </span>
                               <button
+                                disabled={!isTableSeated}
                                 onClick={() => {
                                   if (!isTableSeated) {
-                                    dynaura.warning({
-                                      title: `Table ${table.table_number || token} Unseated`,
-                                      description: 'Please ask our floor captain to open your dining table before adding dishes.',
-                                    });
+                                    dynaura.warning(getOrderingDisabledReason());
                                     return;
                                   }
                                   add(item);

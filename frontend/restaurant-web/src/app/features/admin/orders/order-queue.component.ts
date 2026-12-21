@@ -1,3 +1,4 @@
+import { sessionPrice, roundDownDiscount } from '../../../core/models/session-pricing';
 import { visitTier } from '../../../core/models/loyalty.model';
 import { Component, inject, signal, computed, effect, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -161,125 +162,138 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                 (click)="openOrderSidePanel(session.primaryOrder)"
                 title="Click to view full order bill & details in side panel"
               >
-                <!-- Row 1: (customer name) -------------------------------- (status) -->
+                <!-- Row 1: Avatar + Customer Info | Status + Time -->
                 <div class="completed-row-1">
-                  <div class="cust-info">
-                    <span class="cust-name-main" [title]="session.customerName">
-                      {{ session.customerName }}
-                    </span>
-                    @if (session.customerPhone) {
-                      <span class="cust-phone-inline"> · {{ session.customerPhone }} </span>
-                    }
+                  <div class="completed-cust-wrap">
+                    <div class="completed-avatar" aria-hidden="true">
+                      <i class="ph-fill ph-user"></i>
+                    </div>
+                    <div class="cust-info">
+                      <span class="cust-name-main" [title]="session.customerName">
+                        {{ session.customerName }}
+                      </span>
+                      @if (session.customerPhone) {
+                        <span class="cust-phone-inline">
+                          <i class="ph ph-phone"></i> {{ session.customerPhone }}
+                        </span>
+                      }
+                    </div>
                   </div>
                   <div class="card-status-badges">
-                    @if (session.isMultiRound) {
-                      <span class="session-rounds-chip" title="Multi-round dining session">
-                        <i class="ph ph-stack"></i> {{ session.orders.length }} Rounds
-                      </span>
-                    }
-                    @if (session.isSplit && session.splitCount) {
-                      <span class="split-indicator-pill" title="Split Bill Active">
-                        <i class="ph ph-users"></i> {{ session.splitCount }}P Split
-                      </span>
-                    }
-                    <app-status-badge status="COMPLETED"></app-status-badge>
-                  </div>
-                </div>
-
-                <!-- Row 2: (table number) ---------------------------------- (time) -->
-                <div class="completed-row-2">
-                  <div class="table-info">
-                    @if (session.orderType === 'TAKEAWAY') {
-                      <span class="tbl-badge takeaway-badge">
-                        <i class="ph ph-bag"></i> Takeaway ({{
-                          session.pickupReference || session.primaryOrder.orderNumber
-                        }})
-                      </span>
-                    } @else {
-                      <span
-                        class="tbl-badge completed-tbl-badge"
-                        [title]="'Table ' + (session.tableNumber || 'Unassigned')"
-                      >
-                        <i class="ph ph-table"></i> Table {{ session.tableNumber || 'Unassigned' }}
-                      </span>
-                    }
-                  </div>
-                  <span class="ord-time">
-                    <i class="ph ph-clock"></i> {{ session.createdAt | date: 'shortTime' }}
-                  </span>
-                </div>
-
-                <!-- Row 3: (order id) -------------------------------------- (who served) -->
-                <div class="completed-row-3">
-                  <span class="completed-ord-num" title="Order ID">
-                    <i class="ph ph-receipt"></i> {{ session.primaryOrder.orderNumber }}
-                  </span>
-                  <div class="completed-server-cell">
-                    <span class="server-caption">Served by:</span>
-                    <span
-                      class="server-name-text"
-                      [title]="
-                        'Serving Staff: ' +
-                        (getServerStaffName(session.serverStaffId) || 'Unassigned')
-                      "
-                    >
-                      {{ getServerStaffName(session.serverStaffId) || 'Unassigned' }}
+                    <span class="ord-time">
+                      <i class="ph ph-clock"></i> {{ session.createdAt | date: 'shortTime' }}
                     </span>
-                    <button
-                      type="button"
-                      class="btn-unlock-server-xs"
-                      (click)="
-                        $event.stopPropagation(); promptChangeCompletedServer(session.primaryOrder)
-                      "
-                      title="Change serving staff for paid order (Admin Password required)"
-                    >
-                      <i class="ph ph-pencil-simple"></i>
-                    </button>
                   </div>
                 </div>
 
-                <!-- Row 4: (payment method) ------- (printed receipt) ------- (Invoice) -->
-                <div class="completed-row-4">
-                  <span class="meta-pill pill-paid">
-                    <i class="ph ph-check-circle"></i> Paid ({{ session.paymentMethod || 'PAID' }})
-                  </span>
-                  <span class="meta-pill pill-printed">
-                    <i class="ph ph-printer"></i> Printed ({{ session.printCount || 1 }}x)
-                  </span>
-                  <button
-                    type="button"
-                    (click)="$event.stopPropagation(); handlePrintInvoice(session.primaryOrder)"
-                    class="btn-invoice-action"
-                    [disabled]="isNavigatingToInvoice() === session.primaryOrder.id"
-                    [title]="
-                      session.printCount && session.printCount > 0
-                        ? 'Tax Invoice printed ' +
-                          session.printCount +
-                          ' time(s) — Reprint requires Admin authorization'
-                        : 'Print Tax Invoice'
-                    "
-                  >
-                    @if (isNavigatingToInvoice() === session.primaryOrder.id) {
-                      <i class="ph ph-spinner ph-spin"></i>
-                      <span>Opening...</span>
-                    } @else {
-                      <i class="ph ph-file-text"></i>
-                      <span>Invoice</span>
-                    }
-                  </button>
-                  <button
-                    type="button"
-                    class="btn-invoice-action btn-wa-action"
-                    (click)="$event.stopPropagation(); openWhatsAppModal(session.primaryOrder)"
-                    title="Send Digital Bill via WhatsApp"
-                  >
-                    <i class="ph ph-whatsapp-logo"></i>
-                    <span>WhatsApp</span>
-                  </button>
+                <!-- Row 2: 3-Column Metadata Bar -->
+                <div class="completed-meta-bar">
+                  <div class="meta-col">
+                    <i
+                      class="ph meta-col-icon"
+                      [class.ph-bag]="session.orderType === 'TAKEAWAY'"
+                      [class.ph-table]="session.orderType !== 'TAKEAWAY'"
+                    ></i>
+                    <div class="meta-col-text">
+                      @if (session.orderType === 'TAKEAWAY') {
+                        <span class="completed-tbl-badge">{{
+                          session.pickupReference || session.primaryOrder.orderNumber
+                        }}</span>
+                      } @else {
+                        <span
+                          class="completed-tbl-badge"
+                          [title]="'Table ' + (session.tableNumber || 'Unassigned')"
+                          >{{ session.tableNumber || 'Unassigned' }}</span
+                        >
+                      }
+                    </div>
+                  </div>
+
+                  <div class="meta-col">
+                    <i class="ph ph-receipt meta-col-icon"></i>
+                    <div class="meta-col-text">
+                      <span class="completed-ord-num" [title]="session.primaryOrder.orderNumber">
+                        {{ session.primaryOrder.orderNumber }}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div class="meta-col">
+                    <i class="ph ph-user meta-col-icon"></i>
+                    <div class="meta-col-text">
+                      <div class="completed-server-cell">
+                        <span
+                          class="server-name-text"
+                          [title]="
+                            'Serving Staff: ' +
+                            (getServerStaffName(session.serverStaffId) || 'Unassigned')
+                          "
+                        >
+                          {{ getServerStaffName(session.serverStaffId) || 'Unassigned' }}
+                        </span>
+                        <button
+                          type="button"
+                          class="btn-unlock-server-xs"
+                          (click)="
+                            $event.stopPropagation();
+                            promptChangeCompletedServer(session.primaryOrder)
+                          "
+                          title="Change serving staff for paid order (Admin Password required)"
+                        >
+                          <i class="ph ph-pencil-simple"></i>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                <!-- Row 5 (Inset Box): Arrived Orders in this Session -->
+                <!-- Row 3: Status Pills -->
+                <div class="completed-status-row">
+                  <span class="meta-pill pill-paid">
+                    <i class="ph ph-credit-card"></i> Paid ({{ session.paymentMethod || 'PAID' }})
+                  </span>
+                  @if (
+                    (session.isSplit && session.splitCount) ||
+                    session.isMultiRound ||
+                    session.grandDiscount > 0
+                  ) {
+                    <span class="meta-v-sep" aria-hidden="true"></span>
+                  }
+                  @if (session.isSplit && session.splitCount) {
+                    <span class="meta-pill pill-neutral">
+                      <i class="ph ph-users"></i> {{ session.splitCount }} ways
+                    </span>
+                  }
+                  @if (session.isMultiRound) {
+                    <span class="meta-pill pill-neutral" title="Multi-round dining session">
+                      <i class="ph ph-stack"></i> {{ session.orders.length }} Rounds
+                    </span>
+                  }
+                  @if (session.grandDiscount > 0) {
+                    <span class="meta-pill pill-paid">
+                      <i class="ph ph-tag"></i> -{{ session.grandDiscount | currencyInr }}
+                    </span>
+                  }
+                  <span class="meta-pill pill-printed">
+                    <i class="ph ph-printer"></i> {{ session.printCount || 1 }}×
+                  </span>
+                </div>
+
+                <!-- Row 4 (Inset Box): Items -->
                 <div class="completed-items-inset-box">
+                  <div class="completed-items-header">
+                    <i class="ph-fill ph-cooking-pot"></i>
+                    <span
+                      >Items
+                      <span class="items-count-muted"
+                        >({{
+                          session.isMultiRound
+                            ? session.orders.length + ' rounds'
+                            : session.primaryOrder.items.length
+                        }})</span
+                      ></span
+                    >
+                  </div>
                   @if (session.isMultiRound) {
                     @for (rnd of session.orders; track rnd.id; let idx = $index) {
                       <div class="completed-round-section">
@@ -327,22 +341,42 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                   }
                 </div>
 
-                <!-- Row 6: Grand Total -->
+                <!-- Row 5: Footer Actions + Grand Total -->
                 <div class="completed-total-strip">
-                  <div class="sub-meta-left">
-                    @if (session.grandDiscount > 0) {
-                      <span class="discount-pill">
-                        <i class="ph ph-tag"></i> -{{ session.grandDiscount | currencyInr }}
-                      </span>
-                    }
-                    @if (session.isSplit && session.splitCount) {
-                      <span class="split-pill">
-                        <i class="ph ph-users"></i> {{ session.splitCount }} ways
-                      </span>
-                    }
+                  <div class="completed-action-btns">
+                    <button
+                      type="button"
+                      (click)="$event.stopPropagation(); handlePrintInvoice(session.primaryOrder)"
+                      class="btn-invoice-action"
+                      [disabled]="isNavigatingToInvoice() === session.primaryOrder.id"
+                      [title]="
+                        session.printCount && session.printCount > 0
+                          ? 'Tax Invoice printed ' +
+                            session.printCount +
+                            ' time(s) — Reprint requires Admin authorization'
+                          : 'Print Tax Invoice'
+                      "
+                    >
+                      @if (isNavigatingToInvoice() === session.primaryOrder.id) {
+                        <i class="ph ph-spinner ph-spin"></i>
+                        <span>Opening...</span>
+                      } @else {
+                        <i class="ph ph-file-text"></i>
+                        <span>Invoice</span>
+                      }
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-invoice-action btn-wa-action"
+                      (click)="$event.stopPropagation(); openWhatsAppModal(session.primaryOrder)"
+                      title="Send Digital Bill via WhatsApp"
+                    >
+                      <i class="ph ph-whatsapp-logo"></i>
+                      <span>WhatsApp</span>
+                    </button>
                   </div>
                   <div class="total-amount-box">
-                    <span class="total-label-compact">Grand Total:</span>
+                    <span class="total-label-compact">Grand Total</span>
                     <span class="payable-val-highlight">{{
                       session.grandTotal | currencyInr
                     }}</span>
@@ -391,9 +425,11 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                         }
                       </button>
                     }
-                    <span class="ord-num apple-ord-num">{{
-                      session.primaryOrder.orderNumber
-                    }}</span>
+                    <span
+                      class="ord-num apple-ord-num"
+                      [title]="session.primaryOrder.orderNumber"
+                      >{{ session.primaryOrder.orderNumber }}</span
+                    >
                     @if (session.isMultiRound) {
                       <span class="session-rounds-chip" title="Multi-round dining session">
                         <i class="ph ph-stack"></i> {{ session.orders.length }}R
@@ -512,7 +548,19 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                                 ><i class="ph ph-clock"></i>
                                 {{ roundOrd.createdAt | date: 'shortTime' }}</span
                               >
-                              <app-status-badge [status]="roundOrd.status"></app-status-badge>
+                              @if (needsKitchen(roundOrd)) {
+                                <button
+                                  type="button"
+                                  class="btn-round-kitchen"
+                                  (click)="$event.stopPropagation(); sendToKitchen(roundOrd)"
+                                  [title]="'Send Round ' + (roundIdx + 1) + ' to kitchen'"
+                                >
+                                  <i class="ph ph-cooking-pot"></i>
+                                  <span>To Kitchen</span>
+                                </button>
+                              } @else {
+                                <app-status-badge [status]="roundOrd.status"></app-status-badge>
+                              }
                             </div>
                           </div>
                         }
@@ -541,13 +589,15 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
 
                 <!-- 4. Grand Total Financial Breakdown Strip -->
                 <div class="bill-strip grand-bill-strip-apple">
-                  <div class="sub-line">
-                    <span class="bill-label"
-                      >Subtotal ({{ session.orderCount }}
-                      {{ session.orderCount === 1 ? 'order' : 'orders' }})</span
-                    >
-                    <span class="bill-val">{{ session.grandSubtotal | currencyInr }}</span>
-                  </div>
+                  @if (session.orderCount > 1 || session.grandDiscount > 0) {
+                    <div class="sub-line">
+                      <span class="bill-label"
+                        >Subtotal ({{ session.orderCount }}
+                        {{ session.orderCount === 1 ? 'order' : 'orders' }})</span
+                      >
+                      <span class="bill-val">{{ session.grandSubtotal | currencyInr }}</span>
+                    </div>
+                  }
                   @if (session.grandDiscount > 0) {
                     <div class="sub-line discount">
                       <span class="bill-label"
@@ -581,17 +631,16 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                   <!-- Primary Action Button: Direct Feedback -->
                   <div class="action-row-primary">
                     @if (awaitingKitchen(session.orders)) {
-                      @for (round of session.orders; track round.id; let i = $index) {
-                        @if (needsKitchen(round)) {
-                          <button
-                            type="button"
-                            class="apple-btn-primary"
-                            (click)="$event.stopPropagation(); sendToKitchen(round)"
-                          >
-                            Send round {{ i + 1 }} to kitchen
-                          </button>
-                        }
-                      }
+                      <button
+                        type="button"
+                        class="apple-btn-primary"
+                        (click)="$event.stopPropagation(); sendAllToKitchen(session.orders)"
+                      >
+                        <i class="ph ph-cooking-pot"></i>
+                        <span>{{
+                          session.isMultiRound ? 'Send all to kitchen' : 'Send to kitchen'
+                        }}</span>
+                      </button>
                     } @else {
                       <button
                         type="button"
@@ -697,25 +746,24 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
               </div>
             }
           } @empty {
-            <div style="grid-column: 1 / -1; width: 100%;">
-              <app-empty-state
-                icon="ph-tray"
-                [title]="emptyStateTitle()"
-                [message]="emptyStateMessage()"
-                [actionText]="emptyStateActionText()"
-                [actionIcon]="emptyStateActionIcon()"
-                (actionClick)="onEmptyStateAction()"
-                [secondaryActionText]="emptyStateSecondaryText()"
-                (secondaryActionClick)="onEmptyStateSecondary()"
-                [bordered]="false"
-              />
-            </div>
+            <app-empty-state
+              icon="ph-tray"
+              [title]="emptyStateTitle()"
+              [message]="emptyStateMessage()"
+              [actionText]="emptyStateActionText()"
+              [actionIcon]="emptyStateActionIcon()"
+              (actionClick)="onEmptyStateAction()"
+              [secondaryActionText]="emptyStateSecondaryText()"
+              (secondaryActionClick)="onEmptyStateSecondary()"
+              [bordered]="false"
+            />
           }
         }
       </div>
 
       <!-- Order Quick Details Side Drawer -->
       @if (selectedSidePanelOrder(); as sideOrd) {
+        @let session = selectedSidePanelSession()!;
         <div class="side-drawer-backdrop" (click)="closeOrderSidePanel()"></div>
         <aside
           class="order-side-drawer"
@@ -727,7 +775,11 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
           <div class="drawer-header">
             <div class="drawer-title-group">
               <div class="drawer-title-row">
-                <h3 id="side-drawer-order-title" class="drawer-order-num">
+                <h3
+                  id="side-drawer-order-title"
+                  class="drawer-order-num"
+                  [title]="sideOrd.orderNumber"
+                >
                   {{ sideOrd.orderNumber }}
                 </h3>
                 <app-status-badge [status]="sideOrd.status"></app-status-badge>
@@ -754,6 +806,7 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
               </div>
             </div>
             <button
+              type="button"
               class="close-btn"
               (click)="closeOrderSidePanel()"
               aria-label="Close side panel"
@@ -765,7 +818,7 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
 
           <!-- Drawer Body (Scrollable) -->
           <div class="drawer-body">
-            @if (selectedSessionOrders().length > 1) {
+            @if (session.orderCount > 1) {
               <div
                 class="drawer-session-banner"
                 style="margin-bottom: 14px; background: rgba(37, 99, 235, 0.08); border: 1px solid rgba(37, 99, 235, 0.2); border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between;"
@@ -777,13 +830,13 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                       >CONSOLIDATED DINING SESSION</strong
                     >
                     <div style="font-size: 0.75rem; color: var(--color-text-muted);">
-                      {{ selectedSessionOrders().length }} Orders unified for Table
+                      {{ session.orderCount }} Orders unified for Table
                       {{ sideOrd.tableNumber }}
                     </div>
                   </div>
                 </div>
                 <span style="font-size: 0.875rem; font-weight: 800; color: #1e40af;">{{
-                  getSettlementGrandTotal(sideOrd) | currencyInr
+                  session.grandTotal | currencyInr
                 }}</span>
               </div>
             }
@@ -794,17 +847,6 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                 <span class="section-card-title"
                   ><i class="ph ph-user"></i> Guest & Location Details</span
                 >
-                @if (!isOrderPaid(sideOrd)) {
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-xs"
-                    (click)="openChangeTableModal(sideOrd)"
-                    title="Change or allot dining table for this order"
-                  >
-                    <i class="ph ph-arrows-left-right"></i>
-                    <span>{{ sideOrd.tableNumber ? 'Change Table' : 'Allot Table' }}</span>
-                  </button>
-                }
               </div>
               <div class="drawer-info-grid">
                 <div class="drawer-info-row">
@@ -833,10 +875,7 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                 </div>
                 <div class="drawer-info-row">
                   <span class="drawer-info-label">Dining Location</span>
-                  <div
-                    class="drawer-location-cell"
-                    style="display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;"
-                  >
+                  <div class="drawer-location-cell">
                     <span class="drawer-info-value font-bold text-crimson">
                       {{
                         sideOrd.orderType === 'TAKEAWAY'
@@ -929,23 +968,14 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
 
               <div class="billing-action-content">
                 @if (!isOrderPaid(sideOrd) && sideOrd.status !== 'CANCELLED') {
-                  <div class="unpaid-alert-banner">
-                    <i class="ph ph-info"></i>
-                    <div>
-                      <strong>Order is Unsettled</strong>
-                      <p>
-                        Total amount of {{ sideOrd.totalAmount | currencyInr }} is pending
-                        collection from guest.
-                      </p>
-                    </div>
-                  </div>
-
                   <div class="billing-buttons-cluster">
                     <button
+                      type="button"
                       class="btn btn-primary btn-sm flex-1"
                       (click)="openSettleModal(sideOrd)"
                     >
-                      <i class="ph ph-credit-card"></i> Settle Bill
+                      <i class="ph ph-credit-card"></i>
+                      <span>Settle Bill ({{ session.grandTotal | currencyInr }})</span>
                     </button>
                   </div>
                 } @else if (sideOrd.status === 'COMPLETED') {
@@ -1012,7 +1042,7 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                   <!-- Paid but not yet marked completed (Needs invoice print) -->
                   <div class="paid-pending-print-box">
                     <p class="text-xs text-muted">
-                      Payment of {{ sideOrd.totalAmount | currencyInr }} is collected via
+                      Payment of {{ session.grandTotal | currencyInr }} is collected via
                       {{ sideOrd.paymentMethod || 'PAID' }}. Print invoice to complete order.
                     </p>
                     <div style="display: flex; gap: 8px;">
@@ -1040,10 +1070,14 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
             <div class="drawer-section-card dishes-card">
               <div class="section-card-header">
                 <span class="section-card-title">
-                  <i class="ph ph-bowl-food"></i> Itemized Order Bill ({{ sideOrd.items.length }}
-                  dishes)
+                  <i class="ph ph-bowl-food"></i> Itemized Order Bill ({{ sidePanelDishCount() }}
+                  {{ sidePanelDishCount() === 1 ? 'dish' : 'dishes' }})
                 </span>
-                @if (sideOrd.status !== 'CANCELLED' && sideOrd.status !== 'COMPLETED') {
+                @if (
+                  !session.isMultiRound &&
+                  sideOrd.status !== 'CANCELLED' &&
+                  sideOrd.status !== 'COMPLETED'
+                ) {
                   <button class="btn btn-secondary btn-xs" (click)="openEditOrderModal(sideOrd)">
                     <i class="ph ph-plus-circle"></i> Add / Edit Dishes
                   </button>
@@ -1052,38 +1086,54 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
 
               <!-- Item List Table -->
               <div class="drawer-items-list">
-                @for (item of sideOrd.items; track item.id) {
-                  <div class="drawer-item-row">
-                    <div class="item-qty-badge">{{ item.quantity }}×</div>
-                    <div class="item-info-col">
-                      <span class="item-name-txt">{{ item.name }}</span>
-                      <div class="item-sub-tags">
-                        @if (item.selectedPortion) {
-                          <span class="portion-tag">{{ item.selectedPortion.label }}</span>
-                        }
-                        @for (v of item.selectedVariants; track v.optionName) {
-                          <span class="variant-tag">{{ v.groupName }}: {{ v.optionName }}</span>
-                        }
-                        @for (a of item.selectedAddons; track a.name || a.addonName || a) {
-                          <span class="addon-tag"
-                            >+{{ a.name || a.addonName }} (₹{{
-                              a.priceDelta || a.price || 0
-                            }})</span
-                          >
-                        }
-                        @if (item.specialInstructions || item.customInstructions) {
-                          <span class="notes-tag"
-                            ><i class="ph ph-chat-text"></i>
-                            {{ item.specialInstructions || item.customInstructions }}</span
-                          >
-                        }
+                @for (round of session.orders; track round.id; let index = $index) {
+                  @if (session.isMultiRound) {
+                    <div class="section-card-header">
+                      <strong>Round {{ index + 1 }} • {{ round.orderNumber }}</strong>
+                      @if (round.status !== 'CANCELLED' && round.status !== 'COMPLETED') {
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-xs"
+                          (click)="openEditOrderModal(round)"
+                        >
+                          Add / Edit Dishes
+                        </button>
+                      }
+                    </div>
+                  }
+                  @for (item of round.items; track item.id) {
+                    <div class="drawer-item-row">
+                      <div class="item-qty-badge">{{ item.quantity }}×</div>
+                      <div class="item-info-col">
+                        <span class="item-name-txt">{{ item.name }}</span>
+                        <div class="item-sub-tags">
+                          @if (item.selectedPortion) {
+                            <span class="portion-tag">{{ item.selectedPortion.label }}</span>
+                          }
+                          @for (v of item.selectedVariants; track v.optionName) {
+                            <span class="variant-tag">{{ v.groupName }}: {{ v.optionName }}</span>
+                          }
+                          @for (a of item.selectedAddons; track a.name || a.addonName || a) {
+                            <span class="addon-tag"
+                              >+{{ a.name || a.addonName }} (₹{{
+                                a.priceDelta || a.price || 0
+                              }})</span
+                            >
+                          }
+                          @if (item.specialInstructions || item.customInstructions) {
+                            <span class="notes-tag"
+                              ><i class="ph ph-chat-text"></i>
+                              {{ item.specialInstructions || item.customInstructions }}</span
+                            >
+                          }
+                        </div>
+                      </div>
+                      <div class="item-price-col">
+                        <span class="item-rate">₹{{ item.unitPrice }}</span>
+                        <span class="item-total-val font-semibold">₹{{ item.itemTotal }}</span>
                       </div>
                     </div>
-                    <div class="item-price-col">
-                      <span class="item-rate">₹{{ item.unitPrice }}</span>
-                      <span class="item-total-val font-semibold">₹{{ item.itemTotal }}</span>
-                    </div>
-                  </div>
+                  }
                 }
               </div>
 
@@ -1091,36 +1141,44 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
               <div class="drawer-financial-summary">
                 <div class="fin-row">
                   <span>Subtotal</span>
-                  <span>{{ sideOrd.subtotal | currencyInr }}</span>
+                  <span>{{ session.grandSubtotal | currencyInr }}</span>
                 </div>
-                @if (sideOrd.discountAmount > 0) {
+                @if (session.grandDiscount > 0) {
                   <div class="fin-row discount-row">
                     <span
                       >Discount
                       {{
-                        sideOrd.appliedCouponCode ? '(' + sideOrd.appliedCouponCode + ')' : ''
+                        !session.isMultiRound && sideOrd.appliedCouponCode
+                          ? '(' + sideOrd.appliedCouponCode + ')'
+                          : ''
                       }}</span
                     >
-                    <span class="text-success">-{{ sideOrd.discountAmount | currencyInr }}</span>
+                    <span class="text-success">-{{ session.grandDiscount | currencyInr }}</span>
                   </div>
                 }
-                <div class="fin-row">
-                  <span>CGST ({{ getOrderCgstRate(sideOrd) }}%)</span>
-                  <span>{{ sideOrd.cgstAmount | currencyInr }}</span>
-                </div>
-                <div class="fin-row">
-                  <span>SGST ({{ getOrderSgstRate(sideOrd) }}%)</span>
-                  <span>{{ sideOrd.sgstAmount | currencyInr }}</span>
-                </div>
-                @if (sideOrd.serviceChargeAmount && sideOrd.serviceChargeAmount > 0) {
+                @if (session.isMultiRound) {
+                  <div class="fin-row">
+                    <span>Total tax</span><span>{{ session.grandTax | currencyInr }}</span>
+                  </div>
+                } @else {
+                  <div class="fin-row">
+                    <span>CGST ({{ getOrderCgstRate(sideOrd) }}%)</span>
+                    <span>{{ sideOrd.cgstAmount | currencyInr }}</span>
+                  </div>
+                  <div class="fin-row">
+                    <span>SGST ({{ getOrderSgstRate(sideOrd) }}%)</span>
+                    <span>{{ sideOrd.sgstAmount | currencyInr }}</span>
+                  </div>
+                }
+                @if (sidePanelServiceCharge() && sidePanelServiceCharge() > 0) {
                   <div class="fin-row">
                     <span>Service Charge</span>
-                    <span>{{ sideOrd.serviceChargeAmount | currencyInr }}</span>
+                    <span>{{ sidePanelServiceCharge() | currencyInr }}</span>
                   </div>
                 }
                 <div class="fin-total-row">
                   <span class="total-lbl">Grand Total</span>
-                  <span class="total-amt">{{ sideOrd.totalAmount | currencyInr }}</span>
+                  <span class="total-amt">{{ session.grandTotal | currencyInr }}</span>
                 </div>
               </div>
             </div>
@@ -1579,67 +1637,101 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
             (click)="$event.stopPropagation()"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="reallot-modal-title"
           >
-            <div class="modal-header">
-              <div>
-                <h3 class="heading-card">Change / Allot Dining Table</h3>
-                <p class="text-xs text-muted" style="margin-top: 2px;">
-                  Order <strong>{{ changeOrd.orderNumber }}</strong> ({{
-                    changeOrd.customerName || 'Guest'
-                  }}) • Currently:
-                  <strong>{{
-                    changeOrd.tableNumber
-                      ? 'Table ' + changeOrd.tableNumber
-                      : 'Unassigned / Counter'
-                  }}</strong>
-                </p>
+            <div class="modal-header reallot-header">
+              <div class="reallot-header-info">
+                <div class="reallot-title-row">
+                  <span class="reallot-icon-badge" aria-hidden="true">
+                    <i class="ph ph-arrows-left-right"></i>
+                  </span>
+                  <h3 id="reallot-modal-title" class="heading-card">Change Dining Table</h3>
+                </div>
+                <div class="reallot-meta-pills">
+                  <span class="reallot-meta-chip mono" [title]="changeOrd.orderNumber">
+                    <i class="ph ph-receipt"></i>
+                    <span class="reallot-ord-id">{{ changeOrd.orderNumber }}</span>
+                  </span>
+                  <span class="reallot-meta-chip">
+                    <i class="ph ph-user"></i>
+                    <span>{{ changeOrd.customerName || 'Guest' }}</span>
+                  </span>
+                  <span class="reallot-meta-chip current">
+                    <i class="ph ph-table"></i>
+                    <span>{{
+                      changeOrd.tableNumber ? 'Table ' + changeOrd.tableNumber : 'Unassigned'
+                    }}</span>
+                  </span>
+                </div>
               </div>
-              <button class="close-btn" (click)="closeChangeTableModal()">
+              <button
+                type="button"
+                class="close-btn"
+                aria-label="Close modal"
+                (click)="closeChangeTableModal()"
+              >
                 <i class="ph ph-x"></i>
               </button>
             </div>
 
-            <div class="modal-body" style="padding: 20px;">
-              <div class="form-group">
-                <label
-                  class="form-label"
-                  style="font-weight: 600; margin-bottom: 8px; display: block;"
-                  >Select Destination Table *</label
-                >
-                <select
-                  class="form-select"
-                  [ngModel]="selectedNewTableId()"
-                  (ngModelChange)="selectedNewTableId.set($event)"
-                  style="width: 100%; padding: 10px 12px; font-size: 0.9375rem; border-radius: 8px;"
-                >
-                  <option value="" disabled>-- Choose Table --</option>
-                  @for (tbl of tables(); track tbl.id) {
-                    <option [value]="tbl.id" [disabled]="tbl.id === changeOrd.tableId">
-                      Table {{ tbl.number }} ({{ tbl.section }}) — {{ tbl.status }} •
-                      {{ tbl.capacity }} Seats
-                      {{ tbl.id === changeOrd.tableId ? ' [Current Table]' : '' }}
-                    </option>
-                  }
-                </select>
-                <p class="text-xs text-muted" style="margin-top: 8px;">
-                  Select a table to assign. The guest order and dining bill will immediately
-                  transfer to the selected table.
-                </p>
+            <div class="modal-body reallot-body">
+              <span class="reallot-section-label">Select destination table</span>
+              <div class="reallot-table-grid" role="radiogroup" aria-label="Destination table">
+                @for (tbl of tables(); track tbl.id) {
+                  @let isCurrent = tbl.id === changeOrd.tableId;
+                  @let isSelected = selectedNewTableId() === tbl.id;
+                  <button
+                    type="button"
+                    class="reallot-table-option"
+                    [class.is-selected]="isSelected"
+                    [class.is-current]="isCurrent"
+                    [class.is-occupied]="!isCurrent && tbl.status === 'OCCUPIED'"
+                    [disabled]="isCurrent"
+                    [attr.aria-checked]="isSelected"
+                    role="radio"
+                    (click)="selectedNewTableId.set(tbl.id)"
+                  >
+                    <div class="reallot-opt-top">
+                      <span class="reallot-opt-num">Table {{ tbl.number }}</span>
+                      @if (isCurrent) {
+                        <span class="reallot-opt-badge current">Current</span>
+                      } @else if (isSelected) {
+                        <i class="ph-fill ph-check-circle reallot-opt-check"></i>
+                      } @else {
+                        <span
+                          class="reallot-opt-badge"
+                          [class.available]="tbl.status === 'AVAILABLE'"
+                          [class.occupied]="tbl.status === 'OCCUPIED'"
+                        >
+                          {{ tbl.status === 'AVAILABLE' ? 'Available' : 'Occupied' }}
+                        </span>
+                      }
+                    </div>
+                    <div class="reallot-opt-sub">
+                      <span>{{ tbl.section }}</span>
+                      <span>·</span>
+                      <span>{{ tbl.capacity }} seats</span>
+                    </div>
+                  </button>
+                }
               </div>
+              <p class="reallot-hint">
+                The order and active bill will transfer immediately to the selected table.
+              </p>
             </div>
 
-            <div
-              class="modal-footer"
-              style="padding: 16px 20px; display: flex; justify-content: flex-end; gap: 10px;"
-            >
-              <button class="btn btn-secondary" (click)="closeChangeTableModal()">Cancel</button>
+            <div class="modal-footer reallot-footer">
+              <button type="button" class="btn btn-secondary" (click)="closeChangeTableModal()">
+                Cancel
+              </button>
               <button
+                type="button"
                 class="btn btn-primary"
                 [disabled]="!selectedNewTableId() || selectedNewTableId() === changeOrd.tableId"
                 (click)="confirmChangeTable()"
               >
                 <i class="ph ph-arrows-left-right"></i>
-                <span>Assign Order to Table</span>
+                <span>Transfer Table</span>
               </button>
             </div>
           </div>
@@ -1707,136 +1799,6 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                 </div>
               }
 
-              @if (!ord.isSplit) {
-                <!-- Counter Discount & Coupons Block -->
-                <div class="settle-discount-card">
-                  <div class="discount-header-row">
-                    <span class="discount-title">
-                      <i class="ph ph-tag"></i> Discount & Offers
-                    </span>
-                    <div class="discount-segmented-control">
-                      <button
-                        type="button"
-                        class="seg-btn"
-                        [class.active]="settleDiscountMode() === 'CUSTOM'"
-                        (click)="settleDiscountMode.set('CUSTOM')"
-                      >
-                        <i class="ph ph-currency-inr"></i> Flat ₹ Off
-                      </button>
-                      <button
-                        type="button"
-                        class="seg-btn"
-                        [class.active]="settleDiscountMode() === 'COUPON'"
-                        (click)="settleDiscountMode.set('COUPON')"
-                      >
-                        <i class="ph ph-ticket"></i> Coupon
-                      </button>
-                    </div>
-                  </div>
-
-                  @if (settleDiscountMode() === 'CUSTOM') {
-                    <div class="custom-disc-pane">
-                      <div class="inr-input-wrapper">
-                        <span class="inr-prefix">₹</span>
-                        <input
-                          type="number"
-                          min="0"
-                          [max]="ord.subtotal + ord.taxAmount"
-                          class="inr-input"
-                          placeholder="Enter rupees off..."
-                          [value]="customDiscountRupees() || ''"
-                          (input)="onCustomDiscountChange($event, ord.subtotal + ord.taxAmount)"
-                        />
-                        @if (customDiscountRupees() > 0) {
-                          <button
-                            type="button"
-                            class="btn-disc-clear"
-                            (click)="clearDiscount()"
-                            title="Clear discount"
-                          >
-                            <i class="ph ph-x"></i> Clear
-                          </button>
-                        }
-                      </div>
-                      <div class="quick-disc-chips">
-                        <button
-                          type="button"
-                          class="disc-chip"
-                          [class.chip-active]="customDiscountRupees() === 20"
-                          (click)="applyQuickRupees(20, ord.subtotal + ord.taxAmount)"
-                        >
-                          -₹20
-                        </button>
-                        <button
-                          type="button"
-                          class="disc-chip"
-                          [class.chip-active]="customDiscountRupees() === 50"
-                          (click)="applyQuickRupees(50, ord.subtotal + ord.taxAmount)"
-                        >
-                          -₹50
-                        </button>
-                        <button
-                          type="button"
-                          class="disc-chip"
-                          [class.chip-active]="customDiscountRupees() === 100"
-                          (click)="applyQuickRupees(100, ord.subtotal + ord.taxAmount)"
-                        >
-                          -₹100
-                        </button>
-                        <button
-                          type="button"
-                          class="disc-chip chip-round"
-                          (click)="applyRoundOffDiscount(ord)"
-                          title="Round total down to nearest ₹10"
-                        >
-                          Round Off
-                        </button>
-                      </div>
-                    </div>
-                  }
-
-                  @if (settleDiscountMode() === 'COUPON') {
-                    <div class="coupon-disc-pane">
-                      <div class="coupon-select-wrapper">
-                        <select
-                          class="coupon-select"
-                          [ngModel]="selectedCouponCode()"
-                          (ngModelChange)="onSelectCoupon($event, ord.subtotal)"
-                        >
-                          <option value="">-- Select Active Coupon --</option>
-                          @for (c of activeCoupons(); track c.id) {
-                            <option [value]="c.code">
-                              {{ c.code }} ({{
-                                c.discountType === 'PERCENTAGE'
-                                  ? c.discountValue + '% OFF'
-                                  : '₹' + c.discountValue + ' OFF'
-                              }}{{ c.minOrderValue ? ', min ₹' + c.minOrderValue : '' }})
-                            </option>
-                          }
-                        </select>
-                        <i class="ph ph-caret-down coupon-caret"></i>
-                      </div>
-                      @if (selectedCouponCode()) {
-                        <div class="applied-coupon-badge">
-                          <i class="ph ph-seal-check"></i>
-                          <span
-                            >Coupon <strong>{{ selectedCouponCode() }}</strong> applied: -{{
-                              getEffectiveDiscount(ord) | currencyInr
-                            }}</span
-                          >
-                          <button
-                            type="button"
-                            class="btn-disc-clear-pill"
-                            (click)="clearDiscount()"
-                          >
-                            <i class="ph ph-x"></i>
-                          </button>
-                        </div>
-                      }
-                    </div>
-                  }
-                </div>
-              }
               <!-- 1. FULL BILL SETTLEMENT VIEW -->
               @if (!ord.isSplit && settleMode() === 'FULL') {
                 <div class="settle-summary-box">
@@ -1907,57 +1869,141 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                     <span class="amount-large">{{ getSettlementTotal(ord) | currencyInr }}</span>
                   </div>
                 </div>
+              }
 
-                <div class="payment-selector-group">
-                  <label class="form-label">Payment Method Tendered *</label>
-                  <div class="method-options-grid">
+              @if (!ord.isSplit) {
+                <!-- Counter Discount & Coupons Block -->
+                <div class="settle-discount-card">
+                  <div class="discount-header-row">
+                    <span class="discount-title">
+                      <i class="ph ph-tag"></i> Discount & Offers
+                    </span>
                     <button
                       type="button"
-                      class="method-tile"
-                      [class.selected]="selectedPaymentMethod() === 'UPI'"
-                      (click)="selectedPaymentMethod.set('UPI')"
+                      class="disc-chip chip-round"
+                      (click)="applyRoundOffDiscount(ord)"
+                      title="Round total down to nearest ₹10"
                     >
-                      <i class="ph ph-qr-code tile-icon"></i>
-                      <div class="tile-info">
-                        <span class="tile-title">UPI / QR Scan</span>
-                        <span class="tile-sub">GPay, PhonePe, Paytm, BHIM</span>
-                      </div>
-                      @if (selectedPaymentMethod() === 'UPI') {
-                        <i class="ph ph-check-circle tile-check"></i>
-                      }
+                      <i class="ph ph-arrows-clockwise"></i>
+                      <span>Round Off</span>
                     </button>
+                  </div>
 
-                    <button
-                      type="button"
-                      class="method-tile"
-                      [class.selected]="selectedPaymentMethod() === 'CASH'"
-                      (click)="selectedPaymentMethod.set('CASH')"
-                    >
-                      <i class="ph ph-money tile-icon"></i>
-                      <div class="tile-info">
-                        <span class="tile-title">Cash Settlement</span>
-                        <span class="tile-sub">Physical Currency Tender</span>
+                  @if (settleDiscountMode() === 'CUSTOM') {
+                    <div class="custom-disc-pane">
+                      <div class="inr-input-wrapper">
+                        <span class="inr-prefix">₹</span>
+                        <input
+                          type="number"
+                          min="0"
+                          [max]="ord.subtotal + ord.taxAmount"
+                          class="inr-input"
+                          placeholder="Enter rupees off..."
+                          [value]="customDiscountRupees() || ''"
+                          (input)="onCustomDiscountChange($event, ord.subtotal + ord.taxAmount)"
+                        />
+                        @if (customDiscountRupees() > 0) {
+                          <button
+                            type="button"
+                            class="btn-disc-clear"
+                            (click)="clearDiscount()"
+                            title="Clear discount"
+                          >
+                            <i class="ph ph-x"></i> Clear
+                          </button>
+                        }
                       </div>
-                      @if (selectedPaymentMethod() === 'CASH') {
-                        <i class="ph ph-check-circle tile-check"></i>
-                      }
-                    </button>
+                    </div>
+                  }
 
-                    <button
-                      type="button"
-                      class="method-tile"
-                      [class.selected]="selectedPaymentMethod() === 'CARD'"
-                      (click)="selectedPaymentMethod.set('CARD')"
-                    >
-                      <i class="ph ph-credit-card tile-icon"></i>
-                      <div class="tile-info">
-                        <span class="tile-title">Card / POS</span>
-                        <span class="tile-sub">Swipe / Tap Terminal</span>
+                  @if (settleDiscountMode() === 'COUPON') {
+                    <div class="coupon-disc-pane">
+                      <div class="coupon-select-wrapper">
+                        <select
+                          class="coupon-select"
+                          [ngModel]="selectedCouponCode()"
+                          (ngModelChange)="onSelectCoupon($event, ord.subtotal)"
+                        >
+                          <option value="">-- Select Active Coupon --</option>
+                          @for (c of activeCoupons(); track c.id) {
+                            <option [value]="c.code">
+                              {{ c.code }} ({{
+                                c.discountType === 'PERCENTAGE'
+                                  ? c.discountValue + '% OFF'
+                                  : '₹' + c.discountValue + ' OFF'
+                              }}{{ c.minOrderValue ? ', min ₹' + c.minOrderValue : '' }})
+                            </option>
+                          }
+                        </select>
+                        <i class="ph ph-caret-down coupon-caret"></i>
                       </div>
-                      @if (selectedPaymentMethod() === 'CARD') {
-                        <i class="ph ph-check-circle tile-check"></i>
+                      @if (selectedCouponCode()) {
+                        <div class="applied-coupon-badge">
+                          <i class="ph ph-seal-check"></i>
+                          <span
+                            >Coupon <strong>{{ selectedCouponCode() }}</strong> applied: -{{
+                              getEffectiveDiscount(ord) | currencyInr
+                            }}</span
+                          >
+                          <button
+                            type="button"
+                            class="btn-disc-clear-pill"
+                            (click)="clearDiscount()"
+                          >
+                            <i class="ph ph-x"></i>
+                          </button>
+                        </div>
                       }
-                    </button>
+                    </div>
+                  }
+
+                  <div class="discount-footer-row">
+                    @if (settleDiscountMode() === 'CUSTOM') {
+                      <div class="quick-disc-chips">
+                        <button
+                          type="button"
+                          class="disc-chip"
+                          [class.chip-active]="customDiscountRupees() === 20"
+                          (click)="applyQuickRupees(20, ord.subtotal + ord.taxAmount)"
+                        >
+                          -₹20
+                        </button>
+                        <button
+                          type="button"
+                          class="disc-chip"
+                          [class.chip-active]="customDiscountRupees() === 50"
+                          (click)="applyQuickRupees(50, ord.subtotal + ord.taxAmount)"
+                        >
+                          -₹50
+                        </button>
+                        <button
+                          type="button"
+                          class="disc-chip"
+                          [class.chip-active]="customDiscountRupees() === 100"
+                          (click)="applyQuickRupees(100, ord.subtotal + ord.taxAmount)"
+                        >
+                          -₹100
+                        </button>
+                      </div>
+                    }
+                    <div class="discount-segmented-control">
+                      <button
+                        type="button"
+                        class="seg-btn"
+                        [class.active]="settleDiscountMode() === 'CUSTOM'"
+                        (click)="settleDiscountMode.set('CUSTOM')"
+                      >
+                        <i class="ph ph-currency-inr"></i> Flat ₹ Off
+                      </button>
+                      <button
+                        type="button"
+                        class="seg-btn"
+                        [class.active]="settleDiscountMode() === 'COUPON'"
+                        (click)="settleDiscountMode.set('COUPON')"
+                      >
+                        <i class="ph ph-ticket"></i> Coupon
+                      </button>
+                    </div>
                   </div>
                 </div>
               }
@@ -1995,18 +2041,63 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                     </div>
                   </div>
 
+                  <label
+                    >Divide by
+                    <select class="form-control" [(ngModel)]="splitKind">
+                      <option value="equal">Equal shares</option>
+                      <option value="custom">Custom amounts</option>
+                      <option value="item">Items</option>
+                    </select></label
+                  >
+                  @if (splitKind === 'item') {
+                    @for (round of ord.sessionRounds ?? [ord]; track round.id) {
+                      <strong>Round {{ $index + 1 }}</strong>
+                      @for (item of round.items; track item.id) {
+                        @for (unit of units(item.quantity); track unit) {
+                          <label style="display:flex;justify-content:space-between;gap:8px"
+                            >{{ item.name }} #{{ unit + 1 }} · {{ item.unitPrice | currencyInr }}
+                            <select [(ngModel)]="owners[item.id + '-' + unit]">
+                              <option [ngValue]="undefined">Assign guest</option>
+                              @for (idx of getSplitPreviewIndices(); track idx) {
+                                <option [ngValue]="idx + 1">Part {{ idx + 1 }}</option>
+                              }
+                            </select></label
+                          >
+                        }
+                      }
+                    }
+                  }
                   <div class="split-preview-grid">
                     @for (idx of getSplitPreviewIndices(); track idx) {
                       <div class="split-preview-item">
                         <span class="p-num">Part #{{ idx + 1 }}</span>
-                        <strong class="p-val">{{
-                          getEqualSplitPartAmount(ord, idx) | currencyInr
-                        }}</strong>
+                        @if (splitKind === 'custom') {
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            style="width:100%"
+                            [attr.aria-label]="'Amount for part ' + (idx + 1)"
+                            [(ngModel)]="customShares[idx]"
+                          />
+                        } @else {
+                          <strong class="p-val">{{
+                            (splitKind === 'item'
+                              ? itemShare(ord, idx)
+                              : getEqualSplitPartAmount(ord, idx)
+                            ) | currencyInr
+                          }}</strong>
+                        }
                       </div>
                     }
                   </div>
 
                   <p class="text-xs text-muted" style="margin-top: 10px;">
+                    @if (splitKind === 'custom') {
+                      Unallocated
+                      {{ (splitDue(ord) - customPaise().reduce(sumParts, 0)) / 100 | currencyInr }}
+                      ·
+                    }
                     Splitting will create {{ splitCount() }} independent payable bills for
                     individual guests at this table.
                   </p>
@@ -2020,7 +2111,7 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                     <i class="ph ph-split-horizontal"></i>
                     <span
                       >This dining order is split into {{ settlementShares(ord).length }} individual
-                      bills.</span
+                      bills. Remaining {{ remainingSplit(ord) | currencyInr }}</span
                     >
                   </div>
 
@@ -2082,89 +2173,146 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
               }
             </div>
 
-            <div class="modal-footer">
-              <div class="footer-left-action">
-                <button
-                  type="button"
-                  class="btn btn-ghost text-crimson"
-                  (click)="switchFromSettleToCancel(ord)"
-                >
-                  <i class="ph ph-x-circle"></i>
-                  <span>Cancel Order</span>
-                </button>
-              </div>
-
-              <div class="footer-right-actions">
-                <button
-                  class="btn btn-secondary"
-                  (click)="closeSettleModal()"
-                  [disabled]="isSettling()"
-                >
-                  Close
-                </button>
-
-                @if (!ord.isSplit && settleMode() === 'FULL') {
-                  <button
-                    class="btn btn-primary"
-                    (click)="confirmSettlement()"
-                    [disabled]="isSettling()"
-                  >
-                    @if (isSettling()) {
-                      <i class="ph ph-spinner ph-spin"></i>
-                      <span>Settling & Generating Invoice...</span>
-                    } @else {
-                      <i class="ph ph-check"></i>
-                      <span>Confirm {{ selectedPaymentMethod() }} Settlement</span>
-                    }
-                  </button>
-                }
-
-                @if (!ord.isSplit && settleMode() === 'SPLIT') {
-                  <button
-                    class="btn btn-primary"
-                    (click)="confirmCreateSplit(ord)"
-                    [disabled]="isSettling()"
-                  >
-                    <i class="ph ph-split-horizontal"></i>
-                    <span>Divide Bill into {{ splitCount() }} Parts</span>
-                  </button>
-                }
-
-                @if (ord.isSplit) {
-                  @if (settlementParts(ord).length > 0 && settlementFullyPaid(ord)) {
+            <div class="settle-bottom-dock">
+              @if (!ord.isSplit && settleMode() === 'FULL') {
+                <div class="payment-selector-group">
+                  <label class="form-label">Payment Method Tendered *</label>
+                  <div class="method-options-grid">
                     <button
-                      class="btn btn-success"
+                      type="button"
+                      class="method-tile"
+                      [class.selected]="selectedPaymentMethod() === 'UPI'"
+                      (click)="selectedPaymentMethod.set('UPI')"
+                    >
+                      <i class="ph ph-qr-code tile-icon"></i>
+                      <div class="tile-info">
+                        <span class="tile-title">UPI / QR Scan</span>
+                        <span class="tile-sub">GPay, PhonePe, Paytm, BHIM</span>
+                      </div>
+                      @if (selectedPaymentMethod() === 'UPI') {
+                        <i class="ph ph-check-circle tile-check"></i>
+                      }
+                    </button>
+
+                    <button
+                      type="button"
+                      class="method-tile"
+                      [class.selected]="selectedPaymentMethod() === 'CASH'"
+                      (click)="selectedPaymentMethod.set('CASH')"
+                    >
+                      <i class="ph ph-money tile-icon"></i>
+                      <div class="tile-info">
+                        <span class="tile-title">Cash Settlement</span>
+                        <span class="tile-sub">Physical Currency Tender</span>
+                      </div>
+                      @if (selectedPaymentMethod() === 'CASH') {
+                        <i class="ph ph-check-circle tile-check"></i>
+                      }
+                    </button>
+
+                    <button
+                      type="button"
+                      class="method-tile"
+                      [class.selected]="selectedPaymentMethod() === 'CARD'"
+                      (click)="selectedPaymentMethod.set('CARD')"
+                    >
+                      <i class="ph ph-credit-card tile-icon"></i>
+                      <div class="tile-info">
+                        <span class="tile-title">Card / POS</span>
+                        <span class="tile-sub">Swipe / Tap Terminal</span>
+                      </div>
+                      @if (selectedPaymentMethod() === 'CARD') {
+                        <i class="ph ph-check-circle tile-check"></i>
+                      }
+                    </button>
+                  </div>
+                </div>
+              }
+
+              <div class="modal-footer">
+                <div class="footer-left-action">
+                  <button
+                    type="button"
+                    class="btn btn-ghost text-crimson"
+                    (click)="switchFromSettleToCancel(ord)"
+                  >
+                    <i class="ph ph-x-circle"></i>
+                    <span>Cancel Order</span>
+                  </button>
+                </div>
+
+                <div class="footer-right-actions">
+                  <button
+                    class="btn btn-secondary"
+                    (click)="closeSettleModal()"
+                    [disabled]="isSettling()"
+                  >
+                    Close
+                  </button>
+
+                  @if (!ord.isSplit && settleMode() === 'FULL') {
+                    <button
+                      class="btn btn-primary"
                       (click)="confirmSettlement()"
                       [disabled]="isSettling()"
                     >
                       @if (isSettling()) {
                         <i class="ph ph-spinner ph-spin"></i>
-                        <span>Finalizing Order...</span>
+                        <span>Settling & Generating Invoice...</span>
                       } @else {
-                        <i class="ph ph-check-circle"></i>
-                        <span>{{
-                          ord.orderType === 'TAKEAWAY'
-                            ? 'Complete Order'
-                            : 'Complete Order & Release Table'
-                        }}</span>
-                      }
-                    </button>
-                  } @else {
-                    <button
-                      class="btn btn-primary"
-                      (click)="settleParts(settlementParts(ord), selectedPaymentMethod())"
-                      [disabled]="isSettling()"
-                    >
-                      @if (isSettling()) {
-                        <i class="ph ph-spinner ph-spin"></i>
-                        <span>Settling Split Bills...</span>
-                      } @else {
-                        <i class="ph ph-check-double"></i>
-                        <span>Settle All Remaining ({{ selectedPaymentMethod() }})</span>
+                        <i class="ph ph-check"></i>
+                        <span>Confirm {{ selectedPaymentMethod() }} Settlement</span>
                       }
                     </button>
                   }
-                }
+
+                  @if (!ord.isSplit && settleMode() === 'SPLIT') {
+                    <button
+                      class="btn btn-primary"
+                      (click)="confirmCreateSplit(ord)"
+                      [disabled]="isSettling()"
+                    >
+                      <i class="ph ph-split-horizontal"></i>
+                      <span>Divide Bill into {{ splitCount() }} Parts</span>
+                    </button>
+                  }
+
+                  @if (ord.isSplit) {
+                    @if (settlementParts(ord).length > 0 && settlementFullyPaid(ord)) {
+                      <button
+                        class="btn btn-success"
+                        (click)="confirmSettlement()"
+                        [disabled]="isSettling()"
+                      >
+                        @if (isSettling()) {
+                          <i class="ph ph-spinner ph-spin"></i>
+                          <span>Finalizing Order...</span>
+                        } @else {
+                          <i class="ph ph-check-circle"></i>
+                          <span>{{
+                            ord.orderType === 'TAKEAWAY'
+                              ? 'Complete Order'
+                              : 'Complete Order & Release Table'
+                          }}</span>
+                        }
+                      </button>
+                    } @else {
+                      <button
+                        class="btn btn-primary"
+                        (click)="settleParts(settlementParts(ord), selectedPaymentMethod())"
+                        [disabled]="isSettling()"
+                      >
+                        @if (isSettling()) {
+                          <i class="ph ph-spinner ph-spin"></i>
+                          <span>Settling Split Bills...</span>
+                        } @else {
+                          <i class="ph ph-check-double"></i>
+                          <span>Settle All Remaining ({{ selectedPaymentMethod() }})</span>
+                        }
+                      </button>
+                    }
+                  }
+                </div>
               </div>
             </div>
           </div>
@@ -2346,8 +2494,8 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                   <i class="ph ph-lock-key"></i>
                   <input
                     id="adminQueuePassword"
-                    type="password"
-                    class="form-input"
+                    [type]="showAdminPassword() ? 'text' : 'password'"
+                    class="form-input has-password-toggle"
                     placeholder="Enter password or 4-digit PIN..."
                     [value]="adminPasswordInput()"
                     (input)="adminPasswordInput.set($any($event.target).value)"
@@ -2355,6 +2503,18 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                     autocomplete="current-password"
                     autofocus
                   />
+                  <button
+                    type="button"
+                    class="password-toggle-btn"
+                    (click)="showAdminPassword.set(!showAdminPassword())"
+                    [attr.aria-label]="showAdminPassword() ? 'Hide password' : 'Show password'"
+                  >
+                    <i
+                      class="ph"
+                      [class.ph-eye]="!showAdminPassword()"
+                      [class.ph-eye-slash]="showAdminPassword()"
+                    ></i>
+                  </button>
                 </div>
                 <span class="hint-text"
                   >Staff/Manager PIN: <strong>1234</strong> or password <strong>admin</strong></span
@@ -2452,8 +2612,8 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                   <i class="ph ph-lock-key"></i>
                   <input
                     id="serverAdminPassword"
-                    type="password"
-                    class="form-input"
+                    [type]="showServerAdminPassword() ? 'text' : 'password'"
+                    class="form-input has-password-toggle"
                     placeholder="Enter password or 4-digit PIN..."
                     [value]="serverAdminPasswordInput()"
                     (input)="serverAdminPasswordInput.set($any($event.target).value)"
@@ -2461,6 +2621,20 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                     autocomplete="current-password"
                     autofocus
                   />
+                  <button
+                    type="button"
+                    class="password-toggle-btn"
+                    (click)="showServerAdminPassword.set(!showServerAdminPassword())"
+                    [attr.aria-label]="
+                      showServerAdminPassword() ? 'Hide password' : 'Show password'
+                    "
+                  >
+                    <i
+                      class="ph"
+                      [class.ph-eye]="!showServerAdminPassword()"
+                      [class.ph-eye-slash]="showServerAdminPassword()"
+                    ></i>
+                  </button>
                 </div>
                 <span class="hint-text"
                   >Staff/Manager PIN: <strong>1234</strong> or password <strong>admin</strong></span
@@ -2598,18 +2772,7 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
                   </div>
                   <div class="form-group">
                     <label class="form-label">Dining Table</label>
-                    <select
-                      class="form-select"
-                      [ngModel]="editTableId()"
-                      (ngModelChange)="editTableId.set($event)"
-                    >
-                      <option value="">-- No Table / Takeaway --</option>
-                      @for (tbl of tables(); track tbl.id) {
-                        <option [value]="tbl.id">
-                          Table {{ tbl.number }} ({{ tbl.section }}) — {{ tbl.status }}
-                        </option>
-                      }
-                    </select>
+                    <span>{{ editingOrder()?.tableNumber || 'No table assigned' }}</span>
                   </div>
                 </div>
 
@@ -2882,12 +3045,15 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
       }
 
       .orders-page {
-        display: flex;
-        flex-direction: column;
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
         gap: 20px;
+        align-items: stretch;
       }
 
       .page-header {
+        grid-column: 1 / -1;
+        min-width: 0;
         display: flex;
         justify-content: space-between;
         align-items: flex-end;
@@ -3057,6 +3223,11 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
       }
 
       .toolbar-card {
+        grid-column: 1 / -1;
+        min-width: 0;
+        position: sticky;
+        top: calc(var(--topbar-height, 64px) + 12px);
+        z-index: 20;
         background: var(--color-surface);
         border: 1px solid var(--color-border);
         border-radius: var(--radius-md);
@@ -3066,7 +3237,7 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
         justify-content: space-between;
         gap: 12px;
         flex-wrap: wrap;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
       }
 
       .status-tabs {
@@ -3332,12 +3503,32 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
       }
 
       .orders-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-        gap: 20px;
+        grid-column: 1 / -1;
+        min-width: 0;
+        column-count: 3;
+        column-gap: 20px;
+
+        @media (max-width: 1280px) {
+          column-count: 2;
+        }
+
+        @media (max-width: 720px) {
+          column-count: 1;
+        }
+      }
+
+      .orders-grid > app-skeleton,
+      .orders-grid > app-empty-state {
+        display: block;
+        column-span: all;
+        width: 100%;
       }
 
       .order-board-card {
+        width: 100%;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        margin-bottom: 20px;
         background: var(--color-surface);
         border: 1px solid var(--color-border);
         border-radius: var(--radius-md);
@@ -3371,71 +3562,78 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
 
       /* Completed Order Card Editorial Layout */
       .completed-board-card {
-        padding: 14px 16px;
-        gap: 10px;
+        padding: 16px;
+        gap: 12px;
+        border-radius: 16px;
+        border-color: rgba(16, 185, 129, 0.25);
 
         &:hover {
-          border-color: var(--color-border);
-          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.07);
+          border-color: rgba(16, 185, 129, 0.45);
+          box-shadow: 0 10px 26px rgba(0, 0, 0, 0.1);
         }
 
-        /* Row 1: (customer name) ---------------- (status) */
+        /* Row 1: Avatar + Customer | Status + Time */
         .completed-row-1 {
           display: flex;
           justify-content: space-between;
           align-items: center;
           gap: 10px;
+          flex-wrap: wrap;
+
+          .completed-cust-wrap {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+          }
+
+          .completed-avatar {
+            width: 38px;
+            height: 38px;
+            border-radius: 10px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(16, 185, 129, 0.14);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+            color: #10b981;
+            font-size: 1.15rem;
+            flex-shrink: 0;
+          }
 
           .cust-info {
             display: flex;
-            align-items: baseline;
-            gap: 6px;
+            flex-direction: column;
+            gap: 1px;
             min-width: 0;
-            overflow: hidden;
 
             .cust-name-main {
-              font-size: 0.9375rem;
+              font-size: 1rem;
               font-weight: 700;
               color: var(--color-text-primary);
               white-space: nowrap;
               overflow: hidden;
               text-overflow: ellipsis;
-              letter-spacing: -0.01em;
+              letter-spacing: -0.015em;
             }
 
             .cust-phone-inline {
+              display: inline-flex;
+              align-items: center;
+              gap: 4px;
               font-size: 0.75rem;
               color: var(--color-text-muted);
               font-weight: 500;
               white-space: nowrap;
+              font-variant-numeric: tabular-nums;
             }
           }
-        }
 
-        /* Row 2: (table number) ----------------- (time) */
-        .completed-row-2 {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          gap: 10px;
-
-          .table-info {
-            display: flex;
+          .card-status-badges {
+            display: inline-flex;
             align-items: center;
-            gap: 6px;
-
-            .completed-tbl-badge {
-              font-weight: 700;
-              font-size: 0.8125rem;
-              padding: 2px 8px;
-              border-radius: var(--radius-xs);
-              background: var(--color-bone-light);
-              border: 1px solid var(--color-border-subtle);
-              color: var(--color-text-primary);
-              display: inline-flex;
-              align-items: center;
-              gap: 5px;
-            }
+            gap: 8px;
+            flex-shrink: 0;
           }
 
           .ord-time {
@@ -3445,41 +3643,96 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
             align-items: center;
             gap: 4px;
             font-weight: 500;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
           }
         }
 
-        /* Row 3: (order id) --------------------- (who served) */
-        .completed-row-3 {
+        /* Row 2: 3-Column Metadata Bar */
+        .completed-meta-bar {
           display: flex;
-          justify-content: space-between;
           align-items: center;
           gap: 10px;
+          padding: 9px 12px;
+          border-radius: 12px;
+          background: var(--color-bone-light);
+          border: 1px solid var(--color-border-subtle, var(--color-border));
+
+          @media (max-width: 480px) {
+            flex-direction: column;
+            align-items: stretch;
+          }
+
+          .meta-col {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+
+            &:first-child,
+            &:nth-child(2) {
+              flex: 0 0 auto;
+            }
+
+            &:nth-child(3) {
+              flex: 1 1 0;
+            }
+
+            &:not(:first-child) {
+              padding-left: 10px;
+              border-left: 1px solid var(--color-border-subtle, var(--color-border));
+
+              @media (max-width: 480px) {
+                padding-left: 0;
+                padding-top: 8px;
+                border-left: none;
+                border-top: 1px solid var(--color-border-subtle, var(--color-border));
+              }
+            }
+          }
+
+          .meta-col-icon {
+            font-size: 0.95rem;
+            color: var(--color-text-muted);
+            flex-shrink: 0;
+          }
+
+          .meta-col-text {
+            display: flex;
+            align-items: center;
+            min-width: 0;
+            width: 100%;
+          }
+
+          .completed-tbl-badge {
+            font-weight: 700;
+            font-size: 0.78rem;
+            color: var(--color-text-primary);
+            white-space: nowrap;
+          }
 
           .completed-ord-num {
-            font-size: 0.8125rem;
+            max-width: 12ch;
+            font-size: 0.75rem;
             font-weight: 700;
             font-family: var(--font-mono, monospace);
-            color: var(--color-text-secondary);
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
+            font-variant-numeric: tabular-nums;
+            color: var(--color-text-primary);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
           }
 
           .completed-server-cell {
             display: inline-flex;
             align-items: center;
             gap: 4px;
-            font-size: 0.75rem;
-
-            .server-caption {
-              color: var(--color-text-muted);
-              font-size: 0.75rem;
-            }
+            min-width: 0;
 
             .server-name-text {
+              font-size: 0.75rem;
               font-weight: 600;
               color: var(--color-text-primary);
-              max-width: 140px;
               overflow: hidden;
               text-overflow: ellipsis;
               white-space: nowrap;
@@ -3490,12 +3743,13 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
               background: transparent;
               color: var(--color-text-muted);
               cursor: pointer;
-              padding: 2px 4px;
-              border-radius: 3px;
+              padding: 2px;
+              border-radius: 4px;
               display: inline-flex;
               align-items: center;
-              font-size: 0.8rem;
-              transition: all 0.15s;
+              font-size: 0.78rem;
+              flex-shrink: 0;
+              transition: all 0.15s ease;
 
               &:hover {
                 color: var(--color-crimson);
@@ -3505,69 +3759,68 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
           }
         }
 
-        /* Row 4: (payment method) ------- (printed receipt) ------- (Invoice) */
-        .completed-row-4 {
+        /* Row 3: Status Pills */
+        .completed-status-row {
           display: flex;
           align-items: center;
-          justify-content: space-between;
+          flex-wrap: wrap;
           gap: 8px;
-          padding: 6px 0;
-          border-top: 1px dashed var(--color-border);
-          border-bottom: 1px dashed var(--color-border);
 
           .meta-pill {
             display: inline-flex;
             align-items: center;
-            gap: 4px;
-            padding: 3px 8px;
-            border-radius: var(--radius-xs);
+            gap: 5px;
+            padding: 4px 10px;
+            border-radius: 999px;
             font-size: 0.75rem;
-            font-weight: 700;
+            font-weight: 600;
             white-space: nowrap;
+            font-variant-numeric: tabular-nums;
 
             &.pill-paid {
-              background: var(--color-success-bg, rgba(34, 197, 94, 0.12));
-              color: var(--color-success, #16a34a);
-              border: 1px solid rgba(34, 197, 94, 0.25);
+              background: rgba(16, 185, 129, 0.12);
+              color: #16a34a;
+              border: 1px solid rgba(16, 185, 129, 0.3);
+            }
+
+            &.pill-neutral {
+              background: var(--color-bone-light);
+              color: var(--color-text-secondary);
+              border: 1px solid var(--color-border);
             }
 
             &.pill-printed {
-              background: rgba(184, 134, 11, 0.12);
-              color: #7d6514;
-              border: 1px solid rgba(184, 134, 11, 0.3);
+              background: rgba(217, 119, 6, 0.12);
+              color: #b45309;
+              border: 1px solid rgba(217, 119, 6, 0.3);
             }
           }
+        }
 
-          .btn-invoice-action {
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            padding: 4px 10px;
-            font-size: 0.75rem;
-            font-weight: 700;
-            border-radius: var(--radius-xs);
-            background: var(--color-surface);
-            border: 1px solid var(--color-border);
-            color: var(--color-crimson);
-            text-decoration: none;
-            cursor: pointer;
-            transition: all 0.15s ease;
+        .meta-v-sep {
+          width: 1px;
+          height: 18px;
+          background: var(--color-border);
+          flex-shrink: 0;
+        }
 
-            &:hover {
-              background: var(--color-crimson);
-              color: #ffffff;
-              border-color: var(--color-crimson);
-            }
+        .completed-items-header {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 0.8125rem;
+          font-weight: 700;
+          color: var(--color-text-primary);
+          margin-bottom: 8px;
 
-            &.btn-wa-action {
-              color: #25d366;
-              border-color: rgba(37, 211, 102, 0.4);
-              &:hover {
-                background: #25d366;
-                color: #ffffff;
-                border-color: #25d366;
-              }
-            }
+          i {
+            color: #8b5cf6;
+            font-size: 0.95rem;
+          }
+
+          .items-count-muted {
+            color: var(--color-text-muted);
+            font-weight: 500;
           }
         }
 
@@ -3593,6 +3846,11 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
               justify-content: space-between;
               font-size: 0.8125rem;
               gap: 8px;
+              padding: 4px 0;
+
+              &:not(:last-child) {
+                border-bottom: 1px solid var(--color-border-subtle, rgba(148, 163, 184, 0.14));
+              }
 
               .item-info-group {
                 display: flex;
@@ -3635,53 +3893,80 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
           }
         }
 
-        /* Bottom Row: Total Amount */
+        /* Bottom Row: Actions + Grand Total Pill */
         .completed-total-strip {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding-top: 2px;
+          flex-wrap: wrap;
+          gap: 10px;
+          padding-top: 4px;
 
-          .sub-meta-left {
-            display: flex;
+          .completed-action-btns {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+          }
+
+          .btn-invoice-action {
+            display: inline-flex;
             align-items: center;
             gap: 6px;
+            padding: 7px 12px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            border-radius: 10px;
+            background: rgba(239, 68, 68, 0.08);
+            border: 1px solid rgba(239, 68, 68, 0.28);
+            color: #dc2626;
+            cursor: pointer;
+            transition: all 0.15s ease;
 
-            .discount-pill {
-              font-size: 0.72rem;
-              font-weight: 700;
-              color: var(--color-success, #16a34a);
-              background: var(--color-success-bg, rgba(34, 197, 94, 0.12));
-              padding: 2px 6px;
-              border-radius: 4px;
-              border: 1px solid rgba(34, 197, 94, 0.25);
+            &:hover {
+              background: #dc2626;
+              color: #ffffff;
+              border-color: #dc2626;
             }
 
-            .split-pill {
-              font-size: 0.72rem;
-              font-weight: 600;
-              color: var(--color-text-muted);
+            &:active {
+              transform: scale(0.97);
+            }
+
+            &.btn-wa-action {
+              color: #16a34a;
+              background: rgba(34, 197, 94, 0.08);
+              border-color: rgba(34, 197, 94, 0.28);
+
+              &:hover {
+                background: #16a34a;
+                color: #ffffff;
+                border-color: #16a34a;
+              }
             }
           }
 
           .total-amount-box {
-            display: flex;
-            align-items: baseline;
-            gap: 6px;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
             margin-left: auto;
+            padding: 7px 14px;
+            border-radius: 12px;
+            background: rgba(16, 185, 129, 0.1);
+            border: 1px solid rgba(16, 185, 129, 0.3);
 
             .total-label-compact {
-              font-size: 0.75rem;
+              font-size: 0.78rem;
               font-weight: 600;
-              color: var(--color-text-muted);
+              color: var(--color-text-secondary);
             }
 
             .payable-val-highlight {
-              font-size: 1.0625rem;
+              font-size: 1.25rem;
               font-weight: 800;
-              color: var(--color-crimson);
-              letter-spacing: -0.01em;
+              color: #16a34a;
               font-variant-numeric: tabular-nums;
+              letter-spacing: -0.02em;
             }
           }
         }
@@ -3851,8 +4136,205 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
       }
 
       .reallot-table-modal {
-        max-width: 480px;
+        max-width: 520px;
         width: 100%;
+        border-radius: 16px;
+        overflow: hidden;
+
+        .reallot-header {
+          align-items: flex-start;
+          gap: 12px;
+        }
+
+        .reallot-header-info {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          min-width: 0;
+        }
+
+        .reallot-title-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+        }
+
+        .reallot-icon-badge {
+          width: 32px;
+          height: 32px;
+          border-radius: 9px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          background: rgba(194, 24, 7, 0.1);
+          color: var(--color-crimson, #c21807);
+          font-size: 1rem;
+          flex-shrink: 0;
+        }
+
+        .reallot-meta-pills {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .reallot-meta-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 3px 8px;
+          border-radius: 999px;
+          font-size: 0.72rem;
+          font-weight: 600;
+          background: var(--color-bone-light, rgba(148, 163, 184, 0.12));
+          border: 1px solid var(--color-border);
+          color: var(--color-text-secondary);
+
+          &.mono {
+            font-family: var(--font-mono, monospace);
+          }
+
+          &.current {
+            background: rgba(194, 24, 7, 0.08);
+            border-color: rgba(194, 24, 7, 0.25);
+            color: var(--color-crimson, #c21807);
+          }
+        }
+
+        .reallot-ord-id {
+          display: inline-block;
+          max-width: 12ch;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        .reallot-body {
+          padding: 18px 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+
+        .reallot-section-label {
+          font-size: 0.75rem;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+          color: var(--color-text-muted);
+        }
+
+        .reallot-table-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 10px;
+          max-height: 280px;
+          overflow-y: auto;
+          padding: 2px;
+
+          @media (max-width: 480px) {
+            grid-template-columns: 1fr;
+          }
+        }
+
+        .reallot-table-option {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          padding: 10px 12px;
+          border-radius: 12px;
+          border: 1px solid var(--color-border);
+          background: var(--color-surface);
+          text-align: left;
+          cursor: pointer;
+          transition:
+            border-color 140ms ease,
+            background-color 140ms ease,
+            transform 120ms ease;
+
+          &:hover:not(:disabled) {
+            border-color: rgba(194, 24, 7, 0.45);
+            background: rgba(194, 24, 7, 0.04);
+          }
+
+          &:active:not(:disabled) {
+            transform: scale(0.98);
+          }
+
+          &.is-selected {
+            border-color: var(--color-crimson, #c21807);
+            background: rgba(194, 24, 7, 0.08);
+            box-shadow: 0 0 0 1px var(--color-crimson, #c21807);
+          }
+
+          &.is-current,
+          &:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+          }
+        }
+
+        .reallot-opt-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+        }
+
+        .reallot-opt-num {
+          font-size: 0.875rem;
+          font-weight: 700;
+          color: var(--color-text-primary);
+        }
+
+        .reallot-opt-check {
+          font-size: 1rem;
+          color: var(--color-crimson, #c21807);
+        }
+
+        .reallot-opt-badge {
+          font-size: 0.6875rem;
+          font-weight: 700;
+          padding: 2px 7px;
+          border-radius: 999px;
+
+          &.available {
+            background: rgba(16, 185, 129, 0.12);
+            color: #16a34a;
+          }
+
+          &.occupied {
+            background: rgba(245, 158, 11, 0.14);
+            color: #d97706;
+          }
+
+          &.current {
+            background: rgba(148, 163, 184, 0.16);
+            color: var(--color-text-muted);
+          }
+        }
+
+        .reallot-opt-sub {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 0.75rem;
+          color: var(--color-text-muted);
+          font-variant-numeric: tabular-nums;
+        }
+
+        .reallot-hint {
+          font-size: 0.75rem;
+          color: var(--color-text-muted);
+        }
+
+        .reallot-footer {
+          padding: 14px 20px;
+          display: flex;
+          justify-content: flex-end;
+          gap: 10px;
+        }
       }
 
       .guest-meta {
@@ -4351,7 +4833,7 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
         left: 0;
         right: 0;
         height: 3px;
-        background: linear-gradient(90deg, var(--color-crimson, #ba0c2f), #e11d48, #f59e0b);
+        background: var(--color-crimson, #ba0c2f);
         border-top-left-radius: 20px;
         border-top-right-radius: 20px;
       }
@@ -4421,7 +4903,13 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
       }
 
       .apple-ord-num {
+        display: inline-block;
+        max-width: 12ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
         font-family: var(--font-mono, monospace);
+        font-variant-numeric: tabular-nums;
         font-size: 0.75rem;
         font-weight: 700;
         color: var(--color-text-secondary, #64748b);
@@ -4646,6 +5134,31 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
               align-items: center;
               gap: 2px;
             }
+
+            .btn-round-kitchen {
+              display: inline-flex;
+              align-items: center;
+              gap: 4px;
+              padding: 3px 8px;
+              border-radius: 999px;
+              border: 1px solid rgba(186, 12, 47, 0.3);
+              background: rgba(186, 12, 47, 0.1);
+              color: var(--color-crimson, #ba0c2f);
+              font-size: 0.6875rem;
+              font-weight: 700;
+              cursor: pointer;
+              transition: all 0.15s ease;
+
+              &:hover {
+                background: var(--color-crimson, #ba0c2f);
+                color: #ffffff;
+                border-color: var(--color-crimson, #ba0c2f);
+              }
+
+              &:active {
+                transform: scale(0.96);
+              }
+            }
           }
         }
 
@@ -4821,21 +5334,19 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
         }
 
         .apple-util-grid {
-          display: grid;
-          grid-template-columns: repeat(4, 1fr);
-          gap: 6px;
-
-          @media (max-width: 480px) {
-            grid-template-columns: repeat(2, 1fr);
-          }
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
 
           .apple-util-btn {
+            flex: 1 1 0;
+            min-width: 72px;
             display: inline-flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: 2px;
-            padding: 6px 4px;
+            gap: 3px;
+            padding: 8px 6px;
             border-radius: 10px;
             background: rgba(0, 0, 0, 0.03);
             border: 1px solid rgba(0, 0, 0, 0.05);
@@ -6303,6 +6814,41 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
       .settle-modal {
         max-width: 540px;
         width: 100%;
+        max-height: 90vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+
+        .modal-header {
+          flex-shrink: 0;
+          position: sticky;
+          top: 0;
+          z-index: 2;
+          background: var(--color-surface);
+          border-bottom: 1px solid var(--color-border);
+        }
+
+        .modal-body {
+          flex: 1 1 auto;
+          min-height: 0;
+          overflow-y: auto;
+        }
+
+        .settle-bottom-dock {
+          flex-shrink: 0;
+          background: var(--color-surface);
+          border-top: 1px solid var(--color-border);
+
+          .payment-selector-group {
+            padding: 12px 20px 10px;
+            margin-bottom: 0;
+            border-bottom: 1px solid var(--color-border-subtle, var(--color-border));
+          }
+
+          .modal-footer {
+            border-top: none;
+          }
+        }
       }
 
       .settle-mode-tabs {
@@ -6447,17 +6993,23 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
         padding: 12px 14px;
         background: var(--color-bone-light, #f8fafc);
         border: 1px solid var(--color-border, #e2e8f0);
-        border-radius: var(--radius-sm, 8px);
+        border-radius: 12px;
         display: flex;
         flex-direction: column;
         gap: 10px;
       }
 
-      .discount-header-row {
+      .discount-header-row,
+      .discount-footer-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
+        flex-wrap: wrap;
         gap: 8px;
+      }
+
+      .discount-footer-row .discount-segmented-control {
+        margin-left: auto;
       }
 
       .discount-title {
@@ -6595,6 +7147,11 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
         }
 
         &.chip-round {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          border-radius: 999px;
+          padding: 4px 10px;
           color: #047857;
           border-color: #a7f3d0;
           background: #ecfdf5;
@@ -7659,10 +8216,15 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
 
       .drawer-order-num {
         margin: 0;
-        font-size: 1.25rem;
+        font-size: 1.125rem;
         font-weight: 800;
+        font-family: var(--font-mono, monospace);
         color: var(--color-onyx);
         letter-spacing: -0.01em;
+        max-width: 14ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       .drawer-sub-meta {
@@ -8061,12 +8623,26 @@ export type { OrderSessionGroup } from '../../../core/models/order-session';
         }
       }
 
+      .drawer-location-cell {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+      }
+
       /* Quick Actions */
       .drawer-quick-actions {
         display: flex;
-        flex-direction: column;
-        gap: 8px;
+        align-items: center;
+        gap: 10px;
         padding-top: 4px;
+
+        > a,
+        > button {
+          flex: 1;
+          white-space: nowrap;
+        }
       }
 
       .btn-danger-outline {
@@ -8444,6 +9020,7 @@ export class OrderQueueComponent {
   // Admin Password Override for Paid Orders
   showAdminPasswordModal = signal<boolean>(false);
   adminPasswordInput = signal<string>('');
+  showAdminPassword = signal<boolean>(false);
   adminPasswordError = signal<string>('');
   pendingEditOrder = signal<Order | null>(null);
   isManagerOverrideActive = signal<boolean>(false);
@@ -8453,6 +9030,7 @@ export class OrderQueueComponent {
   pendingServerOrder = signal<Order | null>(null);
   selectedNewStaffId = signal<string>('');
   serverAdminPasswordInput = signal<string>('');
+  showServerAdminPassword = signal<boolean>(false);
   serverAdminPasswordError = signal<string>('');
 
   // Edit Order Modal state
@@ -8460,7 +9038,6 @@ export class OrderQueueComponent {
   editingOrder = signal<Order | null>(null);
   editCustomerName = signal<string>('');
   editCustomerPhone = signal<string>('');
-  editTableId = signal<string>('');
   editItems = signal<OrderItem[]>([]);
   editDishSearch = signal<string>('');
   isSavingEdit = signal<boolean>(false);
@@ -8516,6 +9093,11 @@ export class OrderQueueComponent {
   sendToKitchen(order: Order) {
     this.mock.updateOrderStatusAtomic(order.id, 'PREPARING');
   }
+  sendAllToKitchen(orders: Order[]) {
+    for (const order of orders) {
+      if (needsKitchen(order)) this.sendToKitchen(order);
+    }
+  }
 
   isSessionNew(session: OrderSessionGroup): boolean {
     const newId = this.latestNewOrderId();
@@ -8536,26 +9118,27 @@ export class OrderQueueComponent {
     return sess ? sess.orders : [ord];
   }
 
-  getSettlementGrandTotal(ord: Order | null): number {
-    const rounds = this.getSessionOrders(ord);
-    if (rounds.length <= 1) return ord?.totalAmount !== undefined ? Math.round(ord.totalAmount) : 0;
-    const sub = Math.round(rounds.reduce((sum, r) => sum + (r.subtotal || 0), 0) * 100) / 100;
-    const tax = Math.round(rounds.reduce((sum, r) => sum + (r.taxAmount || 0), 0) * 100) / 100;
-    const disc =
-      Math.round(rounds.reduce((sum, r) => sum + (r.discountAmount || 0), 0) * 100) / 100;
-    return Math.round(Math.max(0, sub + tax - disc));
-  }
-
-  getSettlementItemsCount(ord: Order | null): number {
-    const rounds = this.getSessionOrders(ord);
-    return rounds.reduce((sum, r) => sum + (r.items ? r.items.length : 0), 0);
-  }
-
-  selectedSessionOrders = computed<Order[]>(() => {
-    const selOrd = this.selectedSidePanelOrder();
-    if (!selOrd) return [];
-    return this.getSessionOrders(selOrd);
+  selectedSidePanelSession = computed(() => {
+    const selected = this.selectedSidePanelOrder();
+    return (
+      selected &&
+      this.groupOrdersIntoSessions(this.orders()).find((session) =>
+        session.orders.some((order) => order.id === selected.id),
+      )
+    );
   });
+  sidePanelDishCount = computed(
+    () =>
+      this.selectedSidePanelSession()?.orders.reduce((sum, round) => sum + round.items.length, 0) ??
+      0,
+  );
+  sidePanelServiceCharge = computed(
+    () =>
+      (this.selectedSidePanelSession()?.orders.reduce(
+        (sum, round) => sum + Math.round((round.serviceChargeAmount ?? 0) * 100),
+        0,
+      ) ?? 0) / 100,
+  );
 
   activeOrdersCount = computed(() => {
     return this.groupOrdersIntoSessions(this.orders()).filter(
@@ -9055,21 +9638,14 @@ export class OrderQueueComponent {
       return;
     }
     if (sessionOrders.length > 1) {
-      const allItems = sessionOrders.flatMap((o) => o.items);
-      const sub =
-        Math.round(sessionOrders.reduce((sum, o) => sum + (o.subtotal || 0), 0) * 100) / 100;
-      const tax =
-        Math.round(sessionOrders.reduce((sum, o) => sum + (o.taxAmount || 0), 0) * 100) / 100;
-      const disc =
-        Math.round(sessionOrders.reduce((sum, o) => sum + (o.discountAmount || 0), 0) * 100) / 100;
-      const tot = Math.max(0, Math.round((sub + tax - disc) * 100) / 100);
+      const group = this.groupOrdersIntoSessions(sessionOrders)[0];
       const consolidated: Order = {
         ...order,
-        items: allItems,
-        subtotal: sub,
-        taxAmount: tax,
-        discountAmount: disc,
-        totalAmount: tot,
+        items: group.orders.flatMap((round) => round.items),
+        subtotal: group.grandSubtotal,
+        taxAmount: group.grandTax,
+        discountAmount: group.grandDiscount,
+        totalAmount: group.grandTotal,
         isSessionConsolidated: true,
         sessionRoundsCount: sessionOrders.length,
         sessionRounds: sessionOrders,
@@ -9082,9 +9658,12 @@ export class OrderQueueComponent {
       order.paymentMethod === 'CARD' ? 'CARD' : order.paymentMethod === 'UPI' ? 'UPI' : 'CASH';
     this.selectedPaymentMethod.set(defaultMethod);
     this.settleMode.set('FULL');
+    this.splitKind = 'equal';
+    this.owners = {};
+    this.customShares = [];
     this.splitCount.set(2);
     this.isSettling.set(false);
-    this.customDiscountRupees.set(order.discountAmount || 0);
+    this.customDiscountRupees.set(this.selectedOrderForSettlement()?.discountAmount || 0);
     this.selectedCouponCode.set(order.appliedCouponCode || '');
     this.settleDiscountMode.set(order.appliedCouponCode ? 'COUPON' : 'CUSTOM');
     this.showSettleModal.set(true);
@@ -9093,12 +9672,9 @@ export class OrderQueueComponent {
   getEffectiveDiscount(ord: Order | null): number {
     if (!ord) return 0;
     const subtotal = ord.subtotal || 0;
-    const taxRate = (this.cgstRate || 2.5) + (this.sgstRate || 2.5);
     if (this.settleDiscountMode() === 'CUSTOM') {
-      const tax = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-      const grossTotal = Math.round((subtotal + tax) * 100) / 100;
       const disc = Math.max(0, this.customDiscountRupees() || 0);
-      return Math.min(grossTotal, Math.round(disc * 100) / 100);
+      return Math.min(subtotal, Math.round(disc * 100) / 100);
     } else {
       const code = this.selectedCouponCode();
       if (!code) return 0;
@@ -9116,7 +9692,7 @@ export class OrderQueueComponent {
       } else {
         disc = coup.discountValue;
       }
-      return Math.min(subtotal, Math.round(disc * 100) / 100);
+      return Math.min(subtotal, coup.maxDiscountAmount ?? subtotal, Math.round(disc * 100) / 100);
     }
   }
 
@@ -9134,32 +9710,28 @@ export class OrderQueueComponent {
 
   getSettlementTax(ord: Order | null): number {
     if (!ord) return 0;
-    const subtotal = ord.subtotal || 0;
-    const taxRate = (this.cgstRate || 2.5) + (this.sgstRate || 2.5);
-    if (this.settleDiscountMode() === 'COUPON') {
-      const couponDisc = this.getEffectiveDiscount(ord);
-      const taxable = Math.max(0, subtotal - couponDisc);
-      return Math.round(taxable * (taxRate / 100) * 100) / 100;
-    } else {
-      return Math.round(subtotal * (taxRate / 100) * 100) / 100;
-    }
+    const code = this.settleDiscountMode() === 'COUPON' ? this.selectedCouponCode() : '';
+    return (
+      sessionPrice(
+        ord,
+        this.getEffectiveDiscount(ord),
+        this.restaurant()?.taxSettings,
+        code,
+      ).reduce((sum, r) => sum + Math.round(r.tax * 100), 0) / 100
+    );
   }
 
   getSettlementTotal(ord: Order | null): number {
     if (!ord) return 0;
-    const subtotal = ord.subtotal || 0;
-    const tax = this.getSettlementTax(ord);
-    if (this.settleDiscountMode() === 'COUPON') {
-      const couponDisc = this.getEffectiveDiscount(ord);
-      const taxable = Math.max(0, subtotal - couponDisc);
-      // Chargeable amount never shows pointed/decimal value: rounded to whole integer
-      return Math.round(Math.max(0, taxable + tax));
-    } else {
-      const grossTotal = subtotal + tax;
-      const adminDisc = this.getEffectiveDiscount(ord);
-      // Chargeable amount never shows pointed/decimal value: rounded to whole integer
-      return Math.round(Math.max(0, grossTotal - adminDisc));
-    }
+    const code = this.settleDiscountMode() === 'COUPON' ? this.selectedCouponCode() : '';
+    return (
+      sessionPrice(
+        ord,
+        this.getEffectiveDiscount(ord),
+        this.restaurant()?.taxSettings,
+        code,
+      ).reduce((sum, r) => sum + Math.round(r.total * 100), 0) / 100
+    );
   }
 
   onCustomDiscountChange(event: Event, maxLimit: number): void {
@@ -9167,7 +9739,7 @@ export class OrderQueueComponent {
     if (isNaN(val) || val < 0) {
       this.customDiscountRupees.set(0);
     } else {
-      this.customDiscountRupees.set(Math.min(maxLimit, Math.round(val)));
+      this.customDiscountRupees.set(Math.min(maxLimit, Math.round(val * 100) / 100));
     }
     this.selectedCouponCode.set('');
   }
@@ -9180,13 +9752,9 @@ export class OrderQueueComponent {
 
   applyRoundOffDiscount(ord: Order): void {
     this.settleDiscountMode.set('CUSTOM');
-    const subtotal = ord.subtotal || 0;
-    const taxRate = (this.cgstRate || 2.5) + (this.sgstRate || 2.5);
-    const tax = Math.round(subtotal * (taxRate / 100) * 100) / 100;
-    const grossTotal = Math.round((subtotal + tax) * 100) / 100;
-    const roundedDown = Math.floor(grossTotal / 10) * 10;
-    const neededOff = Math.max(0, Math.round((grossTotal - roundedDown) * 100) / 100);
-    this.customDiscountRupees.set(neededOff);
+    this.customDiscountRupees.set(
+      roundDownDiscount(ord, this.getEffectiveDiscount(ord), this.restaurant()?.taxSettings),
+    );
     this.selectedCouponCode.set('');
   }
 
@@ -9226,25 +9794,35 @@ export class OrderQueueComponent {
       this.toastService.warning('Settle the remaining split parts first.');
       return;
     }
-    if (outstanding.length > 1 && (finalDiscount || appliedCode)) {
+    const allocations = sessionPrice(
+      ord,
+      finalDiscount,
+      this.restaurant()?.taxSettings,
+      appliedCode,
+    );
+    if (allocations.some((entry) => entry.total <= 0)) {
       this.isSettling.set(false);
-      this.toastService.warning('Apply discounts or coupons to individual rounds in Billing.');
+      this.toastService.warning('Each round needs a positive payment amount.');
       return;
     }
-    for (const round of outstanding) {
-      const result = await this.mock.settleOrder({
-        orderId: round.id,
-        paymentMethod: method,
-        discountAmount: finalDiscount,
-        appliedCouponCode: appliedCode,
-      });
-      if (!result.success) {
-        this.closeSettleModal();
-        this.toastService.warning(
-          result.error || 'Settlement stopped. Reopen the unpaid rounds to continue.',
-        );
-        return;
-      }
+    if (outstanding.length !== rounds.length) {
+      this.closeSettleModal();
+      this.toastService.warning('Payment status changed. Reopen the bill.');
+      return;
+    }
+    const result =
+      rounds.length > 1
+        ? await this.mock.settleSession(allocations, method, appliedCode)
+        : await this.mock.settleOrder({
+            orderId: ord.id,
+            paymentMethod: method,
+            discountAmount: finalDiscount,
+            appliedCouponCode: appliedCode,
+          });
+    if (!result.success) {
+      this.closeSettleModal();
+      this.toastService.warning(result.error || 'Could not confirm settlement. Reopen the bill.');
+      return;
     }
     this.toastService.success(
       `Order ${ord.orderNumber} successfully settled & marked COMPLETED via ${method}`,
@@ -9274,34 +9852,81 @@ export class OrderQueueComponent {
     return arr;
   }
 
+  splitKind = 'equal';
+  owners: Record<string, number> = {};
+  customShares: number[] = [];
+  sumParts = (a: number, b: number) => a + b;
+  units(n: number) {
+    return Array.from({ length: n }, (_, i) => i);
+  }
+  customPaise() {
+    return this.getSplitPreviewIndices().map((i) => Math.round((this.customShares[i] || 0) * 100));
+  }
+  splitDue(order: Order) {
+    return this.getSplitPreviewIndices().reduce(
+      (s, i) => s + Math.round(this.getEqualSplitPartAmount(order, i) * 100),
+      0,
+    );
+  }
+  remainingSplit(order: Order) {
+    return (
+      this.settlementParts(order)
+        .filter((p) => p.paymentStatus === 'UNPAID')
+        .reduce((s, p) => s + Math.round(p.totalAmount * 100), 0) / 100
+    );
+  }
+  assignments(round: Order) {
+    return round.items.flatMap((item) =>
+      this.units(item.quantity).map((unit) => ({
+        order_item_id: item.id,
+        quantity: 1,
+        split_number: this.owners[item.id + '-' + unit],
+      })),
+    );
+  }
+  itemShare(order: Order, index: number) {
+    const priced = sessionPrice(
+      order,
+      this.getEffectiveDiscount(order),
+      this.restaurant()?.taxSettings,
+      this.settleDiscountMode() === 'COUPON' ? this.selectedCouponCode() : '',
+    );
+    return (
+      priced.reduce((sum, { round, total }) => {
+        let weight = 0,
+          before = 0,
+          own = 0;
+        for (const item of round.items)
+          for (const unit of this.units(item.quantity)) {
+            const owner = this.owners[item.id + '-' + unit];
+            const price = Math.round(item.unitPrice * 100);
+            weight += price;
+            if (owner <= index) before += price;
+            if (owner === index + 1) own += price;
+          }
+        const amount = Math.round(total * 100);
+        return weight
+          ? sum +
+              Math.floor((amount * (before + own)) / weight) -
+              Math.floor((amount * before) / weight)
+          : sum;
+      }, 0) / 100
+    );
+  }
   getEqualSplitPartAmount(order: Order, index: number): number {
     const n = this.splitCount();
-    const rounds = order.sessionRounds ?? [order];
-    const subtotal = Math.round(order.subtotal * 100);
-    const discount = Math.min(subtotal, Math.round(100 * this.getEffectiveDiscount(order)));
-    const recalculate =
-      discount !== rounds.reduce((sum, r) => sum + Math.round(r.discountAmount * 100), 0) ||
-      (!!this.selectedCouponCode() && this.settleDiscountMode() === 'COUPON');
-    let cumulative = 0;
-    let allocated = 0;
-    let share = 0;
-    for (const round of rounds) {
-      let total = Math.round(round.totalAmount * 100);
-      if (recalculate && subtotal > 0) {
-        const sub = Math.round(round.subtotal * 100);
-        cumulative += sub;
-        const end = Math.floor((discount * cumulative) / subtotal);
-        const taxable = sub - (end - allocated);
-        allocated = end;
-        const tax = Math.round((taxable * this.gstRate) / 100);
-        const service = Math.round(
-          (sub * (this.dataService.restaurant()?.taxSettings?.serviceChargeRate ?? 0)) / 100,
-        );
-        total = Math.round((taxable + tax + service) / 100) * 100;
-      }
-      share += Math.floor(total / n) + Number(index < total % n);
-    }
-    return share / 100;
+    const code =
+      this.selectedCouponCode() && this.settleDiscountMode() === 'COUPON'
+        ? this.selectedCouponCode()
+        : '';
+    const parts = sessionPrice(
+      order,
+      this.getEffectiveDiscount(order),
+      this.restaurant?.()?.taxSettings,
+      code,
+    );
+    const total = parts.reduce((sum, r) => sum + Math.round(r.total * 100), 0);
+    return (Math.floor(total / n) + Number(index < total % n)) / 100;
   }
 
   incrementSplitCount(): void {
@@ -9321,13 +9946,36 @@ export class OrderQueueComponent {
     try {
       const rounds = order.sessionRounds ?? [order];
       const discount = this.getEffectiveDiscount(order);
+      const amounts = this.customPaise();
+      if (
+        this.splitKind === 'custom' &&
+        (amounts.some((a) => a <= 0) || amounts.reduce(this.sumParts, 0) !== this.splitDue(order))
+      )
+        throw new Error('Enter positive shares that match the bill total.');
+      const items = Object.fromEntries(rounds.map((r) => [r.id, this.assignments(r)]));
+      if (
+        this.splitKind === 'item' &&
+        (Object.values(items)
+          .flat()
+          .some((a) => !a.split_number || a.split_number > this.splitCount()) ||
+          this.getSplitPreviewIndices().some((i) => this.itemShare(order, i) <= 0))
+      )
+        throw new Error('Assign every dish and give each guest a positive share.');
       const updated = await this.mock.splitSession(
         rounds,
         this.splitCount(),
-        discount !== rounds.reduce((sum, r) => sum + r.discountAmount, 0)
+        (this.settleDiscountMode() === 'COUPON' && this.selectedCouponCode()) ||
+          Math.round(discount * 100) !==
+            rounds.reduce((sum, r) => sum + Math.round(r.discountAmount * 100), 0) ||
+          (rounds.length === 1 && !!order.appliedCouponCode)
           ? Math.min(order.subtotal, discount)
           : undefined,
         this.settleDiscountMode() === 'COUPON' ? this.selectedCouponCode() : undefined,
+        this.splitKind === 'custom'
+          ? { amounts_paise: amounts }
+          : this.splitKind === 'item'
+            ? { item_allocations: items }
+            : {},
       );
       this.selectedOrderForSettlement.set({
         ...order,
@@ -9370,11 +10018,22 @@ export class OrderQueueComponent {
   }
 
   settlementFullyPaid(order: Order): boolean {
-    return this.settlementParts(order).every((part) => part.paymentStatus === 'PAID');
+    const parts = this.settlementParts(order);
+    return (
+      parts.length > 0 &&
+      parts.every((part) => part.paymentStatus === 'PAID') &&
+      (order.sessionRounds ?? [order]).every(
+        (r) =>
+          parts
+            .filter((p) => p.orderId === r.id)
+            .reduce((s, p) => s + Math.round(p.totalAmount * 100), 0) ===
+          Math.round(r.totalAmount * 100),
+      )
+    );
   }
 
   async settleParts(parts: SplitBill[], method: 'CASH' | 'UPI' | 'CARD'): Promise<void> {
-    if (this.isSettling()) return;
+    if (this.isSettling() || !parts.length) return;
     this.isSettling.set(true);
     try {
       for (const part of parts.filter((part) => part.paymentStatus === 'UNPAID')) {
@@ -9389,7 +10048,7 @@ export class OrderQueueComponent {
         }
       }
       const order = this.selectedOrderForSettlement();
-      if (order && this.settlementParts(order).every((part) => part.paymentStatus === 'PAID')) {
+      if (order && this.settlementFullyPaid(order)) {
         this.closeSettleModal();
         this.toastService.success('All split parts settled.');
       }
@@ -9507,7 +10166,6 @@ export class OrderQueueComponent {
     this.editingOrder.set(order);
     this.editCustomerName.set(order.customerName);
     this.editCustomerPhone.set(order.customerPhone || '');
-    this.editTableId.set(order.tableId || '');
     this.editItems.set(order.items.map((i) => ({ ...i })));
     this.editDishSearch.set('');
     this.isSavingEdit.set(false);
@@ -9606,33 +10264,6 @@ export class OrderQueueComponent {
       ? `Order modified with Admin Override after settlement (New Total: ₹${tot})`
       : `Order modified by Dispatch: Items updated (New Total: ₹${tot})`;
 
-    const newTblId = this.editTableId();
-    const oldTblId = ord.tableId;
-    let newTableNumber = ord.tableNumber;
-    let newOrderType = ord.orderType;
-
-    if (newTblId && newTblId !== oldTblId) {
-      const newTable = this.tables().find((t) => t.id === newTblId || t.number === newTblId);
-      if (newTable) {
-        newTableNumber = newTable.number;
-        newOrderType = 'DINE_IN';
-        this.mock.updateTableStatus(newTable.id, 'OCCUPIED');
-        if (oldTblId) {
-          const remainingActive = this.mock
-            .orders()
-            .some(
-              (o) =>
-                o.id !== ord.id &&
-                o.tableId === oldTblId &&
-                !['COMPLETED', 'CANCELLED'].includes(o.status),
-            );
-          if (!remainingActive) {
-            this.mock.updateTableStatus(oldTblId, 'AVAILABLE');
-          }
-        }
-      }
-    }
-
     const updatedTimeline = [
       ...ord.timeline,
       {
@@ -9648,9 +10279,6 @@ export class OrderQueueComponent {
           ...o,
           customerName: this.editCustomerName().trim() || o.customerName,
           customerPhone: this.editCustomerPhone().trim() || o.customerPhone,
-          tableId: newTblId || o.tableId,
-          tableNumber: newTableNumber,
-          orderType: newOrderType,
           items: [...this.editItems()],
           subtotal: sub,
           taxAmount: tax,
@@ -9673,7 +10301,6 @@ export class OrderQueueComponent {
       items: [...this.editItems()],
       customerName: this.editCustomerName(),
       customerPhone: this.editCustomerPhone(),
-      tableId: newTblId,
       notes: ord.notes,
     });
 

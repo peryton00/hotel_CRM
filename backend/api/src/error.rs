@@ -39,6 +39,9 @@ pub enum AppError {
     #[error("Unprocessable entity: {0}")]
     Unprocessable(String),
 
+    #[error("Too many requests: {0}")]
+    TooManyRequests(String),
+
     #[error("Database error")]
     Database(#[from] sqlx::Error),
 
@@ -57,6 +60,11 @@ impl IntoResponse for AppError {
             AppError::Unprocessable(msg) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "UNPROCESSABLE_ENTITY",
+                msg.clone(),
+            ),
+            AppError::TooManyRequests(msg) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "TOO_MANY_REQUESTS",
                 msg.clone(),
             ),
             AppError::Database(err) => {

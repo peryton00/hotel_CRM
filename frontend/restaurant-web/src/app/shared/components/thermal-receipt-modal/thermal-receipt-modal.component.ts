@@ -334,13 +334,25 @@ import { renderEscPosPreviewText, EscPosPrinterConfig } from '../../../core/util
                     <div class="auth-input-wrapper">
                       <i class="ph ph-lock-key auth-input-icon"></i>
                       <input
-                        type="password"
-                        class="custom-input auth-pin-input with-icon"
+                        [type]="showAdminPassword() ? 'text' : 'password'"
+                        class="custom-input auth-pin-input with-icon has-password-toggle"
                         placeholder="Admin PIN or password"
                         [(ngModel)]="adminPasswordInput"
                         (keyup.enter)="authorizeAndPrint()"
                         autofocus
                       />
+                      <button
+                        type="button"
+                        class="password-toggle-btn"
+                        (click)="showAdminPassword.set(!showAdminPassword())"
+                        [attr.aria-label]="showAdminPassword() ? 'Hide password' : 'Show password'"
+                      >
+                        <i
+                          class="ph"
+                          [class.ph-eye]="!showAdminPassword()"
+                          [class.ph-eye-slash]="showAdminPassword()"
+                        ></i>
+                      </button>
                     </div>
                     <div class="auth-actions-row">
                       <button
@@ -1710,6 +1722,7 @@ export class ThermalReceiptModalComponent {
   isTestingHardware = signal<boolean>(false);
   showAdminAuth = signal<boolean>(false);
   adminPasswordInput = '';
+  showAdminPassword = signal(false);
   adminAuthError = signal<string>('');
 
   statusMessage = signal<{
@@ -1717,13 +1730,40 @@ export class ThermalReceiptModalComponent {
     text: string;
   } | null>(null);
 
+  private receiptOrder(ord: Order): Order {
+    const taxable = Math.max(0, Math.round(((ord.subtotal || 0) - (ord.discountAmount || 0)) * 100) / 100);
+    const roundOffAmount =
+      Math.round(
+        (ord.totalAmount - taxable - (ord.taxAmount || 0) - (ord.serviceChargeAmount || 0)) * 100,
+      ) / 100;
+    const splitItems =
+      this.splitBill?.splitType === 'ITEM_BASED' && this.splitBill?.allocatedItems?.length
+        ? this.splitBill.allocatedItems
+        : ord.items;
+    return {
+      ...ord,
+      items: splitItems,
+      ...((ord as any).taxBreakdown
+        ? {}
+        : {
+            taxBreakdown: {
+              cgstAmount: ord.cgstAmount,
+              sgstAmount: ord.sgstAmount,
+              serviceChargeAmount: ord.serviceChargeAmount,
+              discountAmount: ord.discountAmount,
+              roundOffAmount,
+            },
+          }),
+    } as Order;
+  }
+
   receiptPreviewText = computed(() => {
     const ord = this.order;
     if (!ord) return 'No order data available for receipt preview.';
     const rest = this.restaurant || {};
     const cfg = this.config();
     const split = this.splitBill;
-    return renderEscPosPreviewText(rest, ord, split, cfg);
+    return renderEscPosPreviewText(rest, this.receiptOrder(ord), split, cfg);
   });
 
   currentTargetLabel = computed(() => {
@@ -1862,7 +1902,7 @@ export class ThermalReceiptModalComponent {
     const rest = this.restaurant || {};
     const targetName = this.activePrinterDisplayName();
 
-    this.thermalPrinter.printOrderReceipt(rest, ord, this.splitBill).subscribe({
+    this.thermalPrinter.printOrderReceipt(rest, this.receiptOrder(ord), this.splitBill).subscribe({
       next: (res) => {
         this.isPrinting.set(false);
         if (res.success) {

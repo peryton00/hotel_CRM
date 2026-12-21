@@ -1,7 +1,7 @@
 'use client';
 
 import { claimPointsCoupon } from '@/lib/api';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   User,
   X,
@@ -66,9 +66,7 @@ interface CustomerAccountDrawerProps {
 export function CustomerAccountDrawer({
   isOpen,
   onClose,
-  tableToken,
   tableId,
-  tableNumber,
   onApplyCoupon,
   initialTab = 'active',
 }: CustomerAccountDrawerProps) {

@@ -43,6 +43,18 @@ pub fn create_router(state: AppState) -> Router {
             "/auth/verify-admin-password",
             post(auth_routes::verify_admin_password),
         )
+        .route(
+            "/auth/forgot-password/request",
+            post(auth_routes::forgot_password_request),
+        )
+        .route(
+            "/auth/forgot-password/verify",
+            post(auth_routes::forgot_password_verify),
+        )
+        .route(
+            "/auth/forgot-password/reset",
+            post(auth_routes::forgot_password_reset),
+        )
         // Restaurant & staff
         .route(
             "/restaurants",

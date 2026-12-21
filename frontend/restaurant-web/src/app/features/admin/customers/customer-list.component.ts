@@ -99,7 +99,8 @@ import { ToastService } from '../../../core/services/toast.service';
               <th>Phone & Email</th>
               <th>Loyalty Tier</th>
               <th>Status</th>
-              <th>Visits</th>
+              <th>Lifetime Visits & Cycle</th>
+              <th>Coupon Wallet</th>
               <th>Lifetime Spend</th>
               <th>Last Dining</th>
               <th>Actions</th>
@@ -108,7 +109,7 @@ import { ToastService } from '../../../core/services/toast.service';
           <tbody>
             @if (isLoading()) {
               <tr>
-                <td colspan="8" style="padding: 0;">
+                <td colspan="9" style="padding: 0;">
                   <app-skeleton variant="customer-row" [count]="6" />
                 </td>
               </tr>
@@ -146,7 +147,21 @@ import { ToastService } from '../../../core/services/toast.service';
                     <app-status-badge [status]="cust.status"></app-status-badge>
                   </td>
                   <td>
-                    <strong>{{ cust.visitCount }}</strong>
+                    <div><strong>{{ cust.visitCount }}</strong> visits</div>
+                    <div class="pts-text">
+                      {{ getRewardCycle(cust).cycleVisits }} / {{ getRewardCycle(cust).target }} •
+                      @if (getRewardCycle(cust).visitsAway === 0) {
+                        Reward unlocked!
+                      } @else {
+                        next reward {{ getRewardCycle(cust).visitsAway }}
+                        {{ getRewardCycle(cust).visitsAway === 1 ? 'visit' : 'visits' }} away
+                      }
+                    </div>
+                  </td>
+                  <td>
+                    <span class="badge" [class.badge-gold]="getWalletCount(cust.id) > 0" [class.badge-outline]="getWalletCount(cust.id) === 0">
+                      {{ getWalletCount(cust.id) }} active
+                    </span>
                   </td>
                   <td>
                     <span class="text-price">{{ cust.totalSpend | currencyInr }}</span>
@@ -177,7 +192,7 @@ import { ToastService } from '../../../core/services/toast.service';
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="8" style="padding: 0;">
+                  <td colspan="9" style="padding: 0;">
                     <app-empty-state
                       icon="ph-users"
                       title="No Customers Found"
@@ -571,6 +586,25 @@ export class CustomerListComponent {
       return 0;
     });
   });
+
+  getRewardCycle(cust: Customer): {
+    cycleVisits: number;
+    target: number;
+    visitsAway: number;
+  } {
+    const target = Math.max(1, this.dataService.milestoneRewardConfig().targetVisits || 7);
+    const visits = Math.max(0, cust.visitCount || 0);
+    const cycleVisits = visits === 0 ? 0 : visits % target === 0 ? target : visits % target;
+    const visitsAway = visits === 0 ? target : visits % target === 0 ? 0 : target - (visits % target);
+    return { cycleVisits, target, visitsAway };
+  }
+
+  getWalletCount(customerId: string): number {
+    return this.dataService
+      .couponAssignments()
+      .filter((a) => a.customerId === customerId && a.status === 'ACTIVE' && a.redemptionsUsed < a.maxRedemptions)
+      .length;
+  }
 
   openAddModal(): void {
     this.newCustName = '';

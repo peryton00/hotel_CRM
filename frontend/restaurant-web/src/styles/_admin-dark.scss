@@ -536,7 +536,7 @@
   .form-input,
   .form-select,
   .form-textarea {
-    background: #15181d;
+    background-color: #15181d;
     border-color: rgba(255, 255, 255, 0.09);
     color: var(--color-text-primary);
 
@@ -548,6 +548,13 @@
     &::placeholder {
       color: var(--color-text-muted);
     }
+  }
+
+  select.form-select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 256 256'%3E%3Cpath fill='%239aa2ae' d='M213.66 101.66l-80 80a8 8 0 0 1-11.32 0l-80-80a8 8 0 0 1 11.32-11.32L128 164.69l74.34-74.35a8 8 0 0 1 11.32 11.32Z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    background-size: 13px 13px;
   }
 
   .wa-template-textarea {
@@ -1509,89 +1516,79 @@
 
   // Completed Order Board Card (Obsidian Theme)
   .completed-board-card {
-    background-color: #121418 !important;
-    border-color: rgba(255, 255, 255, 0.08) !important;
+    background: #11151b !important;
+    border: 1px solid rgba(16, 185, 129, 0.28) !important;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45) !important;
 
     &:hover {
-      background-color: #161920 !important;
-      border-color: rgba(255, 255, 255, 0.18) !important;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65) !important;
+      border-color: rgba(16, 185, 129, 0.5) !important;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6) !important;
     }
 
-    .completed-row-2 {
-      .completed-tbl-badge {
-        background: #191c23 !important;
-        border-color: rgba(255, 255, 255, 0.1) !important;
-        color: #f87171 !important;
-      }
+    .completed-avatar {
+      background: rgba(16, 185, 129, 0.16) !important;
+      border-color: rgba(16, 185, 129, 0.35) !important;
+      color: #6ee7b7 !important;
     }
 
-    .completed-row-3 {
-      .completed-ord-num {
-        color: #9aa2ae !important;
-      }
-
-      .completed-server-cell {
-        background: #181b22 !important;
-        border-color: rgba(255, 255, 255, 0.08) !important;
-
-        .server-label-mini {
-          color: #6b7280 !important;
-        }
-
-        .server-name-text {
-          color: #f2f4f8 !important;
-        }
-
-        .btn-unlock-server-xs {
-          color: #9aa2ae !important;
-
-          &:hover {
-            color: #f87171 !important;
-            background: rgba(239, 68, 68, 0.15) !important;
-          }
-        }
-      }
-    }
-
-    .completed-row-4 {
+    .completed-meta-bar {
+      background: rgba(255, 255, 255, 0.03) !important;
       border-color: rgba(255, 255, 255, 0.08) !important;
 
+      .meta-col:not(:first-child) {
+        border-color: rgba(255, 255, 255, 0.08) !important;
+      }
+
+      .completed-tbl-badge,
+      .completed-ord-num,
+      .server-name-text {
+        color: #f2f4f8 !important;
+      }
+
+      .btn-unlock-server-xs {
+        color: #9aa2ae !important;
+
+        &:hover {
+          color: #f87171 !important;
+          background: rgba(239, 68, 68, 0.15) !important;
+        }
+      }
+    }
+
+    .meta-v-sep {
+      background: rgba(255, 255, 255, 0.1) !important;
+    }
+
+    .completed-status-row {
       .meta-pill {
         &.pill-paid {
-          background: rgba(34, 197, 94, 0.16) !important;
+          background: rgba(16, 185, 129, 0.16) !important;
           color: #4ade80 !important;
-          border-color: rgba(34, 197, 94, 0.3) !important;
+          border-color: rgba(16, 185, 129, 0.4) !important;
+        }
+
+        &.pill-neutral {
+          background: rgba(255, 255, 255, 0.05) !important;
+          color: #d1d5db !important;
+          border-color: rgba(255, 255, 255, 0.14) !important;
         }
 
         &.pill-printed {
-          background: rgba(212, 175, 55, 0.16) !important;
+          background: rgba(234, 179, 8, 0.15) !important;
           color: #facc15 !important;
-          border-color: rgba(250, 204, 21, 0.35) !important;
-        }
-      }
-
-      .btn-invoice-action {
-        background: #1c2028 !important;
-        border-color: rgba(239, 68, 68, 0.35) !important;
-        color: #f87171 !important;
-
-        &:hover {
-          background: var(--color-crimson) !important;
-          color: #ffffff !important;
-          border-color: var(--color-crimson) !important;
+          border-color: rgba(234, 179, 8, 0.4) !important;
         }
       }
     }
 
     .completed-items-inset-box {
-      background: #0d0f13 !important;
-      border-color: rgba(255, 255, 255, 0.06) !important;
+      background: rgba(255, 255, 255, 0.025) !important;
+      border-color: rgba(255, 255, 255, 0.08) !important;
 
       .qty-pill {
-        background: #181b22 !important;
-        border-color: rgba(255, 255, 255, 0.1) !important;
-        color: #f87171 !important;
+        background: rgba(239, 68, 68, 0.16) !important;
+        border-color: rgba(239, 68, 68, 0.3) !important;
+        color: #fca5a5 !important;
       }
 
       .dish-name,
@@ -1605,12 +1602,29 @@
     }
 
     .completed-total-strip {
-      .total-label-compact {
-        color: #9aa2ae !important;
+      .btn-invoice-action {
+        background: rgba(239, 68, 68, 0.12) !important;
+        border-color: rgba(239, 68, 68, 0.35) !important;
+        color: #fca5a5 !important;
+
+        &:hover {
+          background: var(--color-crimson) !important;
+          color: #ffffff !important;
+          border-color: var(--color-crimson) !important;
+        }
       }
 
-      .payable-val-highlight {
-        color: #f87171 !important;
+      .total-amount-box {
+        background: rgba(16, 185, 129, 0.14) !important;
+        border-color: rgba(16, 185, 129, 0.4) !important;
+
+        .total-label-compact {
+          color: #d1fae5 !important;
+        }
+
+        .payable-val-highlight {
+          color: #4ade80 !important;
+        }
       }
     }
   }
@@ -3126,7 +3140,9 @@
     .m-item,
     .t-row,
     p,
-    span:not(.grand-label):not(.grand-val):not(.badge):not(.service-pill),
+    span:not(.grand-label):not(.grand-val):not(.badge):not(.service-pill):not(.chip-rnd-idx):not(
+        .rnd-tag
+      ),
     td,
     th {
       color: #121212;

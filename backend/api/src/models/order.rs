@@ -199,6 +199,10 @@ pub struct CreateOrderRequest {
 pub struct UpdateOrderStatusRequest {
     pub status: String,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub return_stock: Option<bool>,
+    #[serde(default)]
+    pub wastage: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

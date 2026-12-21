@@ -122,9 +122,11 @@ export class AdminAuthService {
     loginId: string,
     secretPassword: string,
     firstAdmin = false,
+    phone?: string,
   ): Observable<AuthLoginResponse> {
     const id = loginId.trim();
     const pwd = secretPassword.trim();
+    const cleanPhone = phone?.trim();
 
     if (!id || !pwd) {
       return of({
@@ -137,7 +139,7 @@ export class AdminAuthService {
     return this.http
       .post<{ success: boolean; data?: { token: string; user: any }; error?: any }>(
         `${this.apiUrl}/auth/${firstAdmin ? 'setup' : 'login'}`,
-        { login_id: id, password: pwd },
+        cleanPhone ? { login_id: id, password: pwd, phone: cleanPhone } : { login_id: id, password: pwd },
       )
       .pipe(
         map((res) => {
@@ -161,6 +163,77 @@ export class AdminAuthService {
             'Unable to sign in. Check the local POS connection and your credentials.';
           return of({ success: false, message: msg });
         }),
+      );
+  }
+
+  requestAdminOtp(
+    loginId: string,
+  ): Observable<{ success: boolean; maskedPhone?: string; message?: string }> {
+    return this.http
+      .post<{ success: boolean; data?: { sent: boolean; masked_phone: string } }>(
+        `${this.apiUrl}/auth/forgot-password/request`,
+        { login_id: loginId.trim() || 'admin' },
+      )
+      .pipe(
+        map((res) => ({
+          success: !!res?.data?.sent,
+          maskedPhone: res?.data?.masked_phone,
+        })),
+        catchError((err) =>
+          of({
+            success: false,
+            message:
+              err.error?.error?.message ||
+              err.error?.message ||
+              'Failed to send OTP via WhatsApp.',
+          }),
+        ),
+      );
+  }
+
+  verifyAdminOtp(
+    loginId: string,
+    otp: string,
+  ): Observable<{ success: boolean; message?: string }> {
+    return this.http
+      .post<{ success: boolean; data?: { valid: boolean } }>(
+        `${this.apiUrl}/auth/forgot-password/verify`,
+        { login_id: loginId.trim() || 'admin', otp: otp.trim() },
+      )
+      .pipe(
+        map((res) => ({ success: res?.data?.valid === true })),
+        catchError((err) =>
+          of({
+            success: false,
+            message: err.error?.error?.message || err.error?.message || 'Invalid or expired OTP.',
+          }),
+        ),
+      );
+  }
+
+  resetAdminPasswordWithOtp(
+    loginId: string,
+    otp: string,
+    newPassword: string,
+  ): Observable<{ success: boolean; message?: string }> {
+    return this.http
+      .post<{ success: boolean; data?: { reset: boolean } }>(
+        `${this.apiUrl}/auth/forgot-password/reset`,
+        {
+          login_id: loginId.trim() || 'admin',
+          otp: otp.trim(),
+          new_password: newPassword.trim(),
+        },
+      )
+      .pipe(
+        map((res) => ({ success: res?.data?.reset === true })),
+        catchError((err) =>
+          of({
+            success: false,
+            message:
+              err.error?.error?.message || err.error?.message || 'Could not reset admin password.',
+          }),
+        ),
       );
   }
 

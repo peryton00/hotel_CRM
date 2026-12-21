@@ -300,9 +300,16 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
         <div class="sidebar-footer">
           <div class="sidebar-footer-info">
             <span class="terminal-tag">POS Terminal</span>
-            <span class="cloud-status">
+            <span
+              class="cloud-status"
+              [class.state-online]="syncState() === 'ONLINE'"
+              [class.state-local-only]="syncState() === 'LOCAL_ONLY'"
+              [class.state-syncing]="syncState() === 'SYNCING'"
+              [class.state-sync-delayed]="syncState() === 'SYNC_DELAYED'"
+              [class.state-backend-unavailable]="syncState() === 'BACKEND_UNAVAILABLE'"
+            >
               <span class="status-pip"></span>
-              <span>{{ network.isOnline() ? 'POS connected' : 'POS unavailable' }}</span>
+              <span>{{ syncLabel() }}</span>
             </span>
           </div>
         </div>
@@ -323,22 +330,44 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
             <div class="restaurant-indicator">
               <span
                 class="connection-status-pill"
-                [class.is-online]="network.networkConnected()"
-                [class.is-offline]="!network.networkConnected()"
-                [attr.title]="
-                  network.networkConnected()
-                    ? 'Network connection: Online'
-                    : 'Network connection: Offline'
-                "
+                [class.state-online]="syncState() === 'ONLINE'"
+                [class.state-local-only]="syncState() === 'LOCAL_ONLY'"
+                [class.state-syncing]="syncState() === 'SYNCING'"
+                [class.state-sync-delayed]="syncState() === 'SYNC_DELAYED'"
+                [class.state-backend-unavailable]="syncState() === 'BACKEND_UNAVAILABLE'"
+                [attr.title]="syncTooltip()"
               >
                 <span class="connection-dot"></span>
                 <i
                   class="ph"
-                  [class.ph-wifi-high]="network.networkConnected()"
-                  [class.ph-wifi-slash]="!network.networkConnected()"
+                  [class.ph-cloud-check]="syncState() === 'ONLINE'"
+                  [class.ph-hard-drives]="syncState() === 'LOCAL_ONLY'"
+                  [class.ph-arrows-clockwise]="syncState() === 'SYNCING'"
+                  [class.banner-spin]="syncState() === 'SYNCING'"
+                  [class.ph-warning-circle]="syncState() === 'SYNC_DELAYED'"
+                  [class.ph-wifi-slash]="syncState() === 'BACKEND_UNAVAILABLE'"
                 ></i>
-                <span>{{ network.networkConnected() ? 'Online' : 'Offline' }}</span>
+                <span>{{ syncLabel() }}</span>
               </span>
+
+              @if (syncMetricsText()) {
+                <span class="sync-meta-pill" [attr.title]="syncTooltip()">
+                  {{ syncMetricsText() }}
+                </span>
+              }
+
+              @if (canRetrySync()) {
+                <button
+                  type="button"
+                  class="btn-topbar-retry-sync"
+                  (click)="retrySyncNow()"
+                  [disabled]="isRetryingSync()"
+                  title="Retry failed cloud sync records"
+                >
+                  <i class="ph ph-arrows-clockwise" [class.banner-spin]="isRetryingSync()"></i>
+                  <span>{{ isRetryingSync() ? 'Retrying...' : 'Retry Sync' }}</span>
+                </button>
+              }
             </div>
           </div>
 
@@ -482,38 +511,77 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
           </div>
         </header>
 
-        <!-- Offline / Sync Status Notification Banner -->
-        @if (!network.isOnline()) {
+        <!-- 5-State Connectivity & Sync Notification Banner -->
+        @if (syncState() === 'BACKEND_UNAVAILABLE') {
+          <div class="offline-global-banner state-backend-unavailable" [class.order-active]="isOrderRoute()">
+            <div class="banner-inner">
+              <div class="banner-left">
+                <span class="offline-tag"
+                  ><i class="ph ph-wifi-slash"></i> Backend Unavailable</span
+                >
+                <span class="banner-text">
+                  <strong>Local POS Backend Unreachable:</strong> Waiting for local server connection.
+                  @if (lastSuccessLabel()) {
+                    Last cloud sync: {{ lastSuccessLabel() }}.
+                  }
+                </span>
+              </div>
+              <div class="banner-actions">
+                @if (pendingSyncCount() > 0 || failedSyncCount() > 0) {
+                  <div class="sync-count-tag">
+                    <i class="ph ph-clock-counter-clockwise"></i>
+                    <span>{{ pendingSyncCount() }} pending · {{ failedSyncCount() }} failed</span>
+                  </div>
+                }
+                <button
+                  type="button"
+                  class="btn-retry-sync"
+                  (click)="retryConnection()"
+                  [disabled]="network.isChecking()"
+                  title="Check local backend connection now"
+                >
+                  <i class="ph ph-arrows-clockwise" [class.banner-spin]="network.isChecking()"></i>
+                  <span>{{ network.isChecking() ? 'Checking...' : 'Check Connection' }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        } @else if (syncState() === 'LOCAL_ONLY') {
           <div class="offline-global-banner" [class.order-active]="isOrderRoute()">
             <div class="banner-inner">
               <div class="banner-left">
                 <span class="offline-tag"
-                  ><i class="ph ph-wifi-slash"></i> Offline Mode Active</span
+                  ><i class="ph ph-hard-drives"></i> Local Only</span
                 >
                 @if (isOrderRoute()) {
                   <span class="banner-text">
-                    <strong>POS & Manual Orders Operational:</strong> Orders and payments are
-                    recorded locally and safely preserved. Changes will auto-sync with the database
-                    once reconnected.
+                    <strong>Local POS Operational:</strong> Orders and payments are saved locally
+                    and will auto-sync once cloud connectivity returns.
                   </span>
                 } @else {
                   <span class="banner-text">
-                    <strong>Cloud Disconnected:</strong> Live updates for this section are paused
-                    until connection returns. Orders and Cashier billing remain fully functional.
+                    <strong>Cloud Disconnected:</strong> Local POS is working normally.
+                    Last sync: {{ lastSuccessLabel() || 'Never' }}.
                   </span>
                 }
               </div>
               <div class="banner-actions">
-                @if (pendingSyncCount() > 0) {
-                  <div class="sync-count-tag" title="Queued actions waiting to sync with database">
+                @if (pendingSyncCount() > 0 || failedSyncCount() > 0) {
+                  <div class="sync-count-tag">
                     <i class="ph ph-clock-counter-clockwise"></i>
-                    <span
-                      >{{ pendingSyncCount() }} change{{
-                        pendingSyncCount() === 1 ? '' : 's'
-                      }}
-                      pending sync</span
-                    >
+                    <span>{{ pendingSyncCount() }} pending · {{ failedSyncCount() }} failed</span>
                   </div>
+                }
+                @if (canRetrySync()) {
+                  <button
+                    type="button"
+                    class="btn-retry-sync"
+                    (click)="retrySyncNow()"
+                    [disabled]="isRetryingSync()"
+                  >
+                    <i class="ph ph-arrows-clockwise" [class.banner-spin]="isRetryingSync()"></i>
+                    <span>{{ isRetryingSync() ? 'Retrying...' : 'Retry Sync' }}</span>
+                  </button>
                 }
                 <button
                   type="button"
@@ -528,14 +596,43 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
               </div>
             </div>
           </div>
-        } @else if (isSyncing()) {
+        } @else if (syncState() === 'SYNC_DELAYED') {
+          <div class="offline-global-banner state-sync-delayed">
+            <div class="banner-inner">
+              <div class="banner-left">
+                <span class="offline-tag"
+                  ><i class="ph ph-warning-circle"></i> Sync Delayed</span
+                >
+                <span class="banner-text">
+                  <strong>Cloud Sync Attention Needed:</strong>
+                  {{ failedSyncCount() }} failed, {{ pendingSyncCount() }} pending.
+                  Last success: {{ lastSuccessLabel() || 'Never' }}.
+                </span>
+              </div>
+              <div class="banner-actions">
+                <button
+                  type="button"
+                  class="btn-retry-sync"
+                  (click)="retrySyncNow()"
+                  [disabled]="isRetryingSync()"
+                  title="Reset failed outbox records and retry cloud sync"
+                >
+                  <i class="ph ph-arrows-clockwise" [class.banner-spin]="isRetryingSync()"></i>
+                  <span>{{ isRetryingSync() ? 'Retrying...' : 'Retry Sync' }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        } @else if (syncState() === 'SYNCING') {
           <div class="syncing-global-banner">
             <div class="banner-inner">
               <i class="ph ph-arrows-clockwise banner-spin"></i>
-              <span
-                >Reconnected to cloud. Synchronizing offline orders and payments with
-                database...</span
-              >
+              <span>
+                Synchronizing {{ pendingSyncCount() }} pending record{{ pendingSyncCount() === 1 ? '' : 's' }} with cloud...
+                @if (lastSuccessLabel()) {
+                  (Last success: {{ lastSuccessLabel() }})
+                }
+              </span>
             </div>
           </div>
         }
@@ -579,13 +676,26 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
                   <i class="ph ph-lock-key pin-field-icon"></i>
                   <input
                     id="adminModeSecretInput"
-                    type="password"
+                    [type]="showAdminPin() ? 'text' : 'password'"
+                    class="has-password-toggle"
                     [(ngModel)]="adminPinInput"
                     name="adminPinInput"
                     placeholder="Enter Admin Password or PIN"
                     autocomplete="current-password"
                     required
                   />
+                  <button
+                    type="button"
+                    class="password-toggle-btn"
+                    (click)="showAdminPin.set(!showAdminPin())"
+                    [attr.aria-label]="showAdminPin() ? 'Hide password' : 'Show password'"
+                  >
+                    <i
+                      class="ph"
+                      [class.ph-eye]="!showAdminPin()"
+                      [class.ph-eye-slash]="showAdminPin()"
+                    ></i>
+                  </button>
                 </div>
                 @if (pinError()) {
                   <div class="pin-error-alert">
@@ -1033,6 +1143,38 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
           align-items: center;
           gap: 5px;
           font-weight: 500;
+
+          &.state-local-only {
+            color: #fbbf24;
+            .status-pip {
+              background: #f59e0b;
+              box-shadow: 0 0 6px #f59e0b;
+            }
+          }
+
+          &.state-syncing {
+            color: #60a5fa;
+            .status-pip {
+              background: #3b82f6;
+              box-shadow: 0 0 6px #3b82f6;
+            }
+          }
+
+          &.state-sync-delayed {
+            color: #fb923c;
+            .status-pip {
+              background: #f97316;
+              box-shadow: 0 0 6px #f97316;
+            }
+          }
+
+          &.state-backend-unavailable {
+            color: #f87171;
+            .status-pip {
+              background: #ef4444;
+              box-shadow: 0 0 6px #ef4444;
+            }
+          }
         }
 
         .status-pip {
@@ -1148,6 +1290,13 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
         }
       }
 
+      .restaurant-indicator {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
       .connection-status-pill {
         display: inline-flex;
         align-items: center;
@@ -1164,7 +1313,7 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
           font-size: 0.875rem;
         }
 
-        &.is-online {
+        &.state-online {
           background: rgba(34, 197, 94, 0.12);
           border: 1px solid rgba(34, 197, 94, 0.3);
           color: #166534;
@@ -1176,7 +1325,37 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
           }
         }
 
-        &.is-offline {
+        &.state-local-only {
+          background: rgba(245, 158, 11, 0.12);
+          border: 1px solid rgba(245, 158, 11, 0.35);
+          color: #b45309;
+
+          .connection-dot {
+            background: #f59e0b;
+          }
+        }
+
+        &.state-syncing {
+          background: rgba(59, 130, 246, 0.12);
+          border: 1px solid rgba(59, 130, 246, 0.35);
+          color: #1d4ed8;
+
+          .connection-dot {
+            background: #3b82f6;
+          }
+        }
+
+        &.state-sync-delayed {
+          background: rgba(249, 115, 22, 0.14);
+          border: 1px solid rgba(249, 115, 22, 0.4);
+          color: #c2410c;
+
+          .connection-dot {
+            background: #f97316;
+          }
+        }
+
+        &.state-backend-unavailable {
           background: rgba(239, 68, 68, 0.12);
           border: 1px solid rgba(239, 68, 68, 0.35);
           color: #b91c1c;
@@ -1184,6 +1363,66 @@ import { WhatsAppBridgeService } from '../../core/services/whatsapp-bridge.servi
           .connection-dot {
             background: #ef4444;
           }
+        }
+      }
+
+      .sync-meta-pill {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--color-text-secondary);
+        background: var(--color-bone);
+        border: 1px solid var(--color-border);
+        padding: 3px 9px;
+        border-radius: var(--radius-full);
+        white-space: nowrap;
+      }
+
+      .btn-topbar-retry-sync {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 4px 10px;
+        border-radius: var(--radius-full);
+        border: 1px solid rgba(249, 115, 22, 0.45);
+        background: rgba(249, 115, 22, 0.12);
+        color: #c2410c;
+        cursor: pointer;
+        transition: all var(--transition-fast);
+
+        &:hover:not(:disabled) {
+          background: rgba(249, 115, 22, 0.22);
+        }
+
+        &:disabled {
+          opacity: 0.6;
+          cursor: wait;
+        }
+      }
+
+      :host-context([data-theme='dark']),
+      :host-context(.dark-theme) {
+        .connection-status-pill {
+          &.state-online {
+            color: #4ade80;
+          }
+          &.state-local-only {
+            color: #fbbf24;
+          }
+          &.state-syncing {
+            color: #60a5fa;
+          }
+          &.state-sync-delayed {
+            color: #fb923c;
+          }
+          &.state-backend-unavailable {
+            color: #f87171;
+          }
+        }
+
+        .btn-topbar-retry-sync {
+          color: #fb923c;
         }
       }
 
@@ -2137,12 +2376,76 @@ export class AdminLayoutComponent {
     );
   });
 
+  readonly syncState = this.dataService.syncConnectivityState;
+  readonly backendSync = this.dataService.backendSyncStatus;
+  readonly isRetryingSync = this.dataService.isRetryingSync;
+
   pendingSyncCount = computed(() => {
-    return this.dataService.offlineOutbox().length;
+    const backendPending = this.backendSync()?.pending ?? 0;
+    return Math.max(backendPending, this.dataService.offlineOutbox().length);
+  });
+
+  failedSyncCount = computed(() => {
+    return this.backendSync()?.failed ?? 0;
+  });
+
+  lastSuccessLabel = computed(() => {
+    const raw = this.backendSync()?.lastSuccess;
+    if (!raw) return null;
+    const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T') + 'Z';
+    const d = new Date(normalized);
+    if (Number.isNaN(d.getTime())) return raw;
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  });
+
+  syncLabel = computed(() => {
+    switch (this.syncState()) {
+      case 'ONLINE':
+        return 'Online';
+      case 'LOCAL_ONLY':
+        return 'Local only';
+      case 'SYNCING':
+        return 'Syncing';
+      case 'SYNC_DELAYED':
+        return 'Sync delayed';
+      case 'BACKEND_UNAVAILABLE':
+        return 'Backend unavailable';
+    }
+  });
+
+  canRetrySync = computed(() => {
+    return this.failedSyncCount() > 0 || this.syncState() === 'SYNC_DELAYED';
+  });
+
+  syncMetricsText = computed(() => {
+    const s = this.backendSync();
+    if (!s) return '';
+    const parts: string[] = [];
+    if (this.pendingSyncCount() > 0) parts.push(`${this.pendingSyncCount()} pending`);
+    if (s.failed > 0) parts.push(`${s.failed} failed`);
+    const last = this.lastSuccessLabel();
+    if (last) parts.push(`Last: ${last}`);
+    return parts.join(' · ');
+  });
+
+  syncTooltip = computed(() => {
+    const s = this.backendSync();
+    const pending = this.pendingSyncCount();
+    const failed = this.failedSyncCount();
+    const last = this.lastSuccessLabel() || 'Never';
+    const stateDesc = {
+      ONLINE: 'Local POS & cloud sync healthy',
+      LOCAL_ONLY: 'Local POS operational; cloud disconnected',
+      SYNCING: 'Pending records actively syncing to cloud',
+      SYNC_DELAYED: 'Cloud sync delayed or retries failing',
+      BACKEND_UNAVAILABLE: 'Local POS backend unreachable',
+    }[this.syncState()];
+    if (!s) return stateDesc;
+    return `${stateDesc} | Pending: ${pending} | Failed: ${failed} | Last success: ${last}`;
   });
 
   isSyncing = computed(() => {
-    return this.dataService.isSyncingOffline();
+    return this.syncState() === 'SYNCING';
   });
 
   restaurant = this.mock.restaurant;
@@ -2210,6 +2513,7 @@ export class AdminLayoutComponent {
   isVerifyingPin = signal<boolean>(false);
   pinError = signal<string>('');
   adminPinInput = '';
+  showAdminPin = signal(false);
   private pendingAdminRedirect: string | null = null;
 
   readonly whatsAppButtonLabel = computed(() => {
@@ -2310,11 +2614,16 @@ export class AdminLayoutComponent {
 
   retryConnection(): void {
     this.network.checkHealth().then((isHealthy) => {
+      void this.dataService.refreshSyncStatus();
       if (isHealthy) {
         this.dataService.flushOfflineQueue();
         this.dataService.loadAuthoritativeData();
       }
     });
+  }
+
+  retrySyncNow(): void {
+    void this.dataService.retryFailedSync();
   }
 
   logout(): void {

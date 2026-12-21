@@ -13,6 +13,13 @@ pub(super) struct OutboxRow {
     pub(super) idempotency_key: String,
 }
 
+#[derive(Debug, sqlx::FromRow)]
+struct PendingOutboxRow {
+    #[sqlx(flatten)]
+    event: OutboxRow,
+    retry_count: i32,
+}
+
 pub struct SyncWorker {
     local_pool: PgPool,
     device: DeviceClient,
@@ -73,11 +80,12 @@ impl SyncWorker {
         self.publish_catalog().await?;
         self.publish_tables().await?;
         self.pull_inbound_cloud_orders().await?;
-        let events = sqlx::query_as::<_, OutboxRow>(
+        let events = sqlx::query_as::<_, PendingOutboxRow>(
             r#"
-            SELECT event_id, aggregate_id, event_type, payload, idempotency_key
+            SELECT event_id, aggregate_id, event_type, payload, idempotency_key, retry_count
             FROM sync_outbox
             WHERE status = 'PENDING'
+              AND (next_retry_at IS NULL OR next_retry_at <= NOW())
             ORDER BY created_at ASC
             LIMIT 50
             "#,
@@ -90,13 +98,14 @@ impl SyncWorker {
         }
 
         let count = events.len();
-        for event in events {
+        for row in events {
+            let event = row.event;
             match self.sync_single_event(&event).await {
                 Ok(_) => {
                     sqlx::query(
                         r#"
                         UPDATE sync_outbox
-                        SET status = 'SYNCED', synced_at = NOW(), last_error = NULL
+                        SET status = 'SYNCED', synced_at = NOW(), next_retry_at = NULL, last_error = NULL
                         WHERE event_id = $1
                         "#,
                     )
@@ -112,17 +121,38 @@ impl SyncWorker {
                         event.event_id,
                         err_msg
                     );
-                    sqlx::query(
-                        r#"
-                        UPDATE sync_outbox
-                        SET retry_count = retry_count + 1, last_error = $2
-                        WHERE event_id = $1
-                        "#,
-                    )
-                    .bind(event.event_id)
-                    .bind(err_msg)
-                    .execute(&self.local_pool)
-                    .await?;
+                    let next_retry = (row.retry_count as i64) + 1;
+                    if next_retry >= super::MAX_OUTBOX_RETRIES {
+                        sqlx::query(
+                            r#"
+                            UPDATE sync_outbox
+                            SET status = 'FAILED', retry_count = $2, next_retry_at = NULL, last_error = $3
+                            WHERE event_id = $1
+                            "#,
+                        )
+                        .bind(event.event_id)
+                        .bind(next_retry as i32)
+                        .bind(err_msg)
+                        .execute(&self.local_pool)
+                        .await?;
+                    } else {
+                        let delay = super::backoff_seconds(next_retry);
+                        sqlx::query(
+                            r#"
+                            UPDATE sync_outbox
+                            SET retry_count = $2,
+                                next_retry_at = NOW() + ($3::bigint * interval '1 second'),
+                                last_error = $4
+                            WHERE event_id = $1
+                            "#,
+                        )
+                        .bind(event.event_id)
+                        .bind(next_retry as i32)
+                        .bind(delay)
+                        .bind(err_msg)
+                        .execute(&self.local_pool)
+                        .await?;
+                    }
 
                     // Network/pool failure: abort batch and back off
                     return Err(err);

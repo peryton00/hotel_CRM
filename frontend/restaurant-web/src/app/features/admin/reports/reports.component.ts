@@ -2,6 +2,7 @@ import { Component, inject, computed, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RestaurantDataService } from '../../../data-access/services/restaurant-data.service';
+import { ApiClientService } from '../../../data-access/api/api-client.service';
 import { CurrencyInrPipe } from '../../../shared/pipes/currency-inr.pipe';
 import { SkeletonLoaderComponent } from '../../../shared/components/loading/skeleton-loader.component';
 import { LoadingButtonDirective } from '../../../shared/components/loading/loading-button.directive';
@@ -27,7 +28,74 @@ import { generateIdempotencyKey } from '../../../core/utils/idempotency.util';
 export type WastageReasonType =
   'SPOILAGE' | 'EXPIRY' | 'SPILLAGE' | 'PREPARATION_WASTE' | 'QUALITY_REJECTION' | 'OTHER';
 
-export type ReportViewTab = 'overview' | 'revenue' | 'cogs' | 'wastage';
+export type ReportViewTab =
+  | 'overview'
+  | 'revenue'
+  | 'cogs'
+  | 'wastage'
+  | 'staff'
+  | 'closing'
+  | 'expenses'
+  | 'cash_drawer'
+  | 'pnl';
+
+interface ExpenseDto {
+  id: string;
+  restaurant_id: string;
+  category: string;
+  description: string;
+  amount_paise: number;
+  payment_method: string;
+  expense_date: string;
+  vendor_name?: string | null;
+  reference_number?: string | null;
+  recorded_by_staff_id?: string | null;
+  created_at: string;
+}
+
+interface CashMovementDto {
+  id: string;
+  session_id: string;
+  movement_type: 'CASH_IN' | 'CASH_OUT' | 'SAFE_DROP' | 'PETTY_CASH';
+  amount_paise: number;
+  reason: string;
+  recorded_by_staff_id?: string | null;
+  created_at: string;
+}
+
+interface CashDrawerSessionDto {
+  id: string;
+  restaurant_id: string;
+  status: 'OPEN' | 'CLOSED';
+  opening_float_paise: number;
+  cash_sales_paise: number;
+  cash_in_paise: number;
+  cash_out_paise: number;
+  expected_closing_paise: number;
+  actual_closing_paise?: number | null;
+  discrepancy_paise?: number | null;
+  opened_by_staff_id?: string | null;
+  closed_by_staff_id?: string | null;
+  notes?: string | null;
+  opened_at: string;
+  closed_at?: string | null;
+  movements?: CashMovementDto[];
+}
+
+interface PnlReportDto {
+  start_date: string;
+  end_date: string;
+  revenue_paise: number;
+  cogs_paise: number;
+  wastage_cost_paise: number;
+  gross_profit_paise: number;
+  gross_margin_percent: number;
+  operating_expenses_paise: number;
+  expenses_by_category: { category: string; amount_paise: number }[];
+  payroll_paid_paise: number;
+  net_profit_paise: number;
+  net_margin_percent: number;
+}
 
 @Component({
   selector: 'app-reports',
@@ -231,6 +299,48 @@ export type ReportViewTab = 'overview' | 'revenue' | 'cogs' | 'wastage';
           <i class="ph ph-trash tab-icon"></i>
           <span class="tab-title">Inventory Wastage Analysis</span>
           <span class="tab-count-pill">{{ wastageSummary().totalMovementsCount }} Events</span>
+        </button>
+        <button
+          class="tab-btn"
+          [class.active]="activeReportTab() === 'staff'"
+          (click)="activeReportTab.set('staff')"
+        >
+          <i class="ph ph-users tab-icon"></i>
+          <span class="tab-title">Staff Reconciliation</span>
+          <span class="tab-count-pill">{{ staffReconciliation().length }} Staff</span>
+        </button>
+        <button
+          class="tab-btn"
+          [class.active]="activeReportTab() === 'closing'"
+          (click)="activeReportTab.set('closing'); loadDailyClosingReport()"
+        >
+          <i class="ph ph-file-text tab-icon"></i>
+          <span class="tab-title">Daily Closing Report</span>
+        </button>
+        <button
+          class="tab-btn"
+          [class.active]="activeReportTab() === 'expenses'"
+          (click)="activeReportTab.set('expenses'); loadExpenses()"
+        >
+          <i class="ph ph-wallet tab-icon"></i>
+          <span class="tab-title">Expenses</span>
+          <span class="tab-count-pill">{{ expenses().length }}</span>
+        </button>
+        <button
+          class="tab-btn"
+          [class.active]="activeReportTab() === 'cash_drawer'"
+          (click)="activeReportTab.set('cash_drawer'); loadCashDrawer()"
+        >
+          <i class="ph ph-cash-register tab-icon"></i>
+          <span class="tab-title">Cash Drawer</span>
+        </button>
+        <button
+          class="tab-btn"
+          [class.active]="activeReportTab() === 'pnl'"
+          (click)="activeReportTab.set('pnl'); loadPnlReport()"
+        >
+          <i class="ph ph-scales tab-icon"></i>
+          <span class="tab-title">P&amp;L Accounting</span>
         </button>
       </div>
 
@@ -1013,6 +1123,567 @@ export type ReportViewTab = 'overview' | 'revenue' | 'cogs' | 'wastage';
               </table>
             </div>
           </div>
+        </div>
+      }
+
+      <!-- Staff Performance & Reconciliation -->
+      @if (activeReportTab() === 'overview' || activeReportTab() === 'staff') {
+        <div class="panel-box">
+          <div class="panel-header">
+            <div>
+              <h2 class="heading-card">Staff Performance &amp; Sales Reconciliation</h2>
+              <p class="text-muted text-xs">
+                Order volume, gross/net sales, discounts, and cancellations attributed by server/cashier for {{ dateRange().label }}.
+              </p>
+            </div>
+            <button class="btn btn-secondary btn-sm" (click)="refreshStaffPerformance()">
+              <i class="ph ph-arrows-clockwise"></i>
+              <span>Sync Staff Metrics</span>
+            </button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="report-table">
+              <thead>
+                <tr>
+                  <th>Staff Member</th>
+                  <th>Role</th>
+                  <th class="text-right">Orders</th>
+                  <th class="text-right">Cancelled</th>
+                  <th class="text-right">Discounts</th>
+                  <th class="text-right">Total Sales</th>
+                  <th class="text-right">Avg Bill</th>
+                  <th class="text-right">Share %</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (st of staffReconciliation(); track st.staffId) {
+                  <tr>
+                    <td><strong>{{ st.name }}</strong></td>
+                    <td><span class="tag-category">{{ st.role }}</span></td>
+                    <td class="text-right">{{ st.ordersCount }}</td>
+                    <td class="text-right" [class.text-crimson]="st.cancelledCount > 0">{{ st.cancelledCount }}</td>
+                    <td class="text-right text-crimson">-{{ st.discounts | currencyInr }}</td>
+                    <td class="text-right"><strong>{{ st.totalSales | currencyInr }}</strong></td>
+                    <td class="text-right">{{ st.averageOrderValue | currencyInr }}</td>
+                    <td class="text-right font-mono">{{ st.sharePct }}%</td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="8" class="text-center text-muted" style="padding: 20px;">
+                      No staff-attributed orders recorded in this period.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+
+      <!-- Daily Closing Report View -->
+      @if (activeReportTab() === 'closing') {
+        <div class="panel-box daily-closing-sheet">
+          <div class="panel-header">
+            <div>
+              <h2 class="heading-card">Daily Closing &amp; End-of-Day Reconciliation</h2>
+              <p class="text-muted text-xs">
+                Authoritative daily till reconciliation: Gross Sales, Discounts, Taxes, Payments, Refunds (Payments − Refunds), COGS, Wastage &amp; Staff summary.
+              </p>
+            </div>
+            <div class="closing-controls">
+              <div class="date-input-wrap" style="flex-direction: row; align-items: center; gap: 8px;">
+                <label for="closingDateInput" style="margin: 0;">Business Date:</label>
+                <input
+                  id="closingDateInput"
+                  type="date"
+                  [ngModel]="closingDate()"
+                  (ngModelChange)="closingDate.set($event); loadDailyClosingReport()"
+                />
+              </div>
+              <button class="btn btn-secondary btn-sm" (click)="loadDailyClosingReport()">
+                <i class="ph ph-arrows-clockwise"></i>
+                <span>{{ isClosingLoading() ? 'Loading...' : 'Refresh' }}</span>
+              </button>
+              <button class="btn btn-secondary btn-sm" (click)="exportReport()">
+                <i class="ph ph-file-csv"></i>
+                <span>Export CSV</span>
+              </button>
+              <button class="btn btn-primary btn-sm" (click)="printReport()">
+                <i class="ph ph-printer"></i>
+                <span>Print Closing</span>
+              </button>
+            </div>
+          </div>
+
+          @let closing = effectiveDailyClosing();
+          <div class="closing-grid">
+            <div class="closing-card">
+              <h3 class="sub-heading">1. Sales &amp; Tax Reconciliation</h3>
+              <div class="closing-row"><span>Gross Sales (Subtotal)</span><strong>{{ closing.grossSales | currencyInr }}</strong></div>
+              <div class="closing-row"><span>Discounts &amp; Coupons</span><strong class="text-crimson">-{{ closing.totalDiscounts | currencyInr }}</strong></div>
+              <div class="closing-row"><span>Total GST (CGST + SGST)</span><strong>{{ closing.totalTax | currencyInr }}</strong></div>
+              <div class="closing-row"><span>Service Charge / Round-off</span><strong>{{ closing.serviceChargeAndRoundOff | currencyInr }}</strong></div>
+              <div class="closing-row closing-total"><span>Net Billed Sales ({{ closing.orderCount }} orders)</span><strong>{{ closing.netSales | currencyInr }}</strong></div>
+            </div>
+
+            <div class="closing-card">
+              <h3 class="sub-heading">2. Collections &amp; Refunds</h3>
+              <div class="closing-row"><span>Cash Collected</span><strong>{{ closing.cashCollections | currencyInr }}</strong></div>
+              <div class="closing-row"><span>UPI / QR Collected</span><strong>{{ closing.upiCollections | currencyInr }}</strong></div>
+              <div class="closing-row"><span>Card / Other Collected</span><strong>{{ closing.otherCollections | currencyInr }}</strong></div>
+              <div class="closing-row"><span>Total Payments Collected</span><strong>{{ closing.totalCollections | currencyInr }}</strong></div>
+              <div class="closing-row"><span>Completed Refunds ({{ closing.completedRefundCount }})</span><strong class="text-crimson">-{{ closing.totalRefunds | currencyInr }}</strong></div>
+              <div class="closing-row closing-total">
+                <span>Net Collections (Payments − Refunds)</span>
+                <strong [class.text-success]="closing.netCollections >= 0" [class.text-crimson]="closing.netCollections < 0">
+                  {{ closing.netCollections | currencyInr }}
+                </strong>
+              </div>
+            </div>
+
+            <div class="closing-card">
+              <h3 class="sub-heading">3. Receivables, COGS &amp; Wastage</h3>
+              <div class="closing-row"><span>Outstanding Receivables</span><strong>{{ closing.outstandingReceivables | currencyInr }}</strong></div>
+              <div class="closing-row"><span>Food Cost (COGS)</span><strong>{{ closing.cogs | currencyInr }}</strong></div>
+              <div class="closing-row"><span>Gross Profit</span><strong class="text-success">{{ closing.grossProfit | currencyInr }}</strong></div>
+              <div class="closing-row"><span>Gross Margin</span><strong>{{ closing.grossMarginPct }}%</strong></div>
+              <div class="closing-row closing-total"><span>Recorded Wastage Loss</span><strong class="text-crimson">{{ closing.wastageCost | currencyInr }}</strong></div>
+            </div>
+          </div>
+
+          <div class="sub-table-wrap" style="margin-top: 16px;">
+            <h3 class="sub-heading">4. Staff Reconciliation ({{ closingDate() }})</h3>
+            <table class="report-table">
+              <thead>
+                <tr>
+                  <th>Staff Member</th>
+                  <th>Role</th>
+                  <th class="text-right">Orders</th>
+                  <th class="text-right">Cancelled</th>
+                  <th class="text-right">Total Sales</th>
+                  <th class="text-right">Avg Bill</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (st of closing.staffPerformance; track st.staffId) {
+                  <tr>
+                    <td><strong>{{ st.name }}</strong></td>
+                    <td><span class="tag-category">{{ st.role }}</span></td>
+                    <td class="text-right">{{ st.ordersCount }}</td>
+                    <td class="text-right">{{ st.cancelledCount }}</td>
+                    <td class="text-right"><strong>{{ st.totalSales | currencyInr }}</strong></td>
+                    <td class="text-right">{{ st.averageOrderValue | currencyInr }}</td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="6" class="text-center text-muted" style="padding: 16px;">
+                      No staff orders recorded for {{ closingDate() }}.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+
+      <!-- Expenses Tab -->
+      @if (activeReportTab() === 'expenses') {
+        <div class="metrics-section">
+          <div class="metrics-section-title" style="justify-content: space-between;">
+            <span style="display: flex; align-items: center; gap: 8px;">
+              <i class="ph ph-wallet"></i>
+              <span>Operating Expenses ({{ totalExpensesRupees() | currencyInr }})</span>
+            </span>
+            <button class="btn btn-secondary btn-sm" (click)="loadExpenses()">
+              <i class="ph ph-arrows-clockwise"></i> Refresh
+            </button>
+          </div>
+
+          <div class="table-card" style="padding: 16px; margin-bottom: 16px;">
+            <h4 style="margin: 0 0 12px 0;">Record New Expense</h4>
+            <div class="form-row" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;">
+              <select class="form-select" [(ngModel)]="expenseForm.category">
+                <option value="RENT">Rent</option>
+                <option value="UTILITIES">Utilities</option>
+                <option value="SALARIES">Salaries</option>
+                <option value="SUPPLIES">Supplies</option>
+                <option value="MAINTENANCE">Maintenance</option>
+                <option value="MARKETING">Marketing</option>
+                <option value="MISC">Misc</option>
+              </select>
+              <input
+                type="text"
+                class="form-input"
+                placeholder="Description *"
+                [(ngModel)]="expenseForm.description"
+              />
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                class="form-input"
+                placeholder="Amount (₹) *"
+                [(ngModel)]="expenseForm.amountRupees"
+              />
+              <select class="form-select" [(ngModel)]="expenseForm.payment_method">
+                <option value="CASH">Cash</option>
+                <option value="UPI">UPI</option>
+                <option value="CARD">Card</option>
+                <option value="BANK_TRANSFER">Bank Transfer</option>
+              </select>
+              <input type="date" class="form-input" [(ngModel)]="expenseForm.expense_date" />
+              <input
+                type="text"
+                class="form-input"
+                placeholder="Vendor (optional)"
+                [(ngModel)]="expenseForm.vendor_name"
+              />
+              <button
+                class="btn btn-primary"
+                [disabled]="isOpsBusy()"
+                (click)="createExpense()"
+              >
+                <i class="ph ph-plus"></i> Add Expense
+              </button>
+            </div>
+          </div>
+
+          <div class="table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Category</th>
+                  <th>Description</th>
+                  <th>Vendor / Ref</th>
+                  <th>Method</th>
+                  <th class="text-right">Amount</th>
+                  <th class="text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (exp of expenses(); track exp.id) {
+                  <tr>
+                    <td>{{ exp.expense_date }}</td>
+                    <td><strong>{{ exp.category }}</strong></td>
+                    <td>{{ exp.description }}</td>
+                    <td class="text-muted text-xs">
+                      {{ exp.vendor_name || '—' }}
+                      @if (exp.reference_number) {
+                        · {{ exp.reference_number }}
+                      }
+                    </td>
+                    <td>{{ exp.payment_method }}</td>
+                    <td class="text-right"><strong>{{ exp.amount_paise / 100 | currencyInr }}</strong></td>
+                    <td class="text-right">
+                      <button
+                        class="btn btn-secondary btn-xs"
+                        [disabled]="isOpsBusy()"
+                        (click)="deleteExpense(exp.id)"
+                        title="Delete expense"
+                      >
+                        <i class="ph ph-trash"></i>
+                      </button>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="7" class="text-center text-muted" style="padding: 24px;">
+                      No expenses recorded for this period.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+
+      <!-- Cash Drawer Tab -->
+      @if (activeReportTab() === 'cash_drawer') {
+        <div class="metrics-section">
+          <div class="metrics-section-title" style="justify-content: space-between;">
+            <span style="display: flex; align-items: center; gap: 8px;">
+              <i class="ph ph-cash-register"></i>
+              <span>Cash Drawer &amp; Shift Reconciliation</span>
+            </span>
+            <button class="btn btn-secondary btn-sm" (click)="loadCashDrawer()">
+              <i class="ph ph-arrows-clockwise"></i> Refresh
+            </button>
+          </div>
+
+          @if (!currentDrawer()) {
+            <div class="table-card" style="padding: 20px; margin-bottom: 16px;">
+              <h4 style="margin: 0 0 8px 0;">No Open Cash Shift</h4>
+              <p class="text-muted text-xs" style="margin: 0 0 12px 0;">
+                Open a cash drawer shift with the starting float to track cash sales, petty cash, and closing discrepancy.
+              </p>
+              <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  class="form-input"
+                  style="width: 180px;"
+                  placeholder="Opening Float (₹)"
+                  [(ngModel)]="openDrawerForm.openingFloatRupees"
+                />
+                <input
+                  type="text"
+                  class="form-input"
+                  style="flex: 1; min-width: 200px;"
+                  placeholder="Shift notes (optional)"
+                  [(ngModel)]="openDrawerForm.notes"
+                />
+                <button class="btn btn-primary" [disabled]="isOpsBusy()" (click)="openCashShift()">
+                  <i class="ph ph-lock-open"></i> Open Cash Shift
+                </button>
+              </div>
+            </div>
+          } @else {
+            @let drawer = currentDrawer()!;
+            <div class="kpi-grid" style="margin-bottom: 16px;">
+              <div class="kpi-card">
+                <span class="kpi-title">Opening Float</span>
+                <strong class="kpi-value">{{ drawer.opening_float_paise / 100 | currencyInr }}</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-title">Cash Sales</span>
+                <strong class="kpi-value">{{ drawer.cash_sales_paise / 100 | currencyInr }}</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-title">Cash In / Out</span>
+                <strong class="kpi-value">
+                  +{{ drawer.cash_in_paise / 100 | currencyInr }} / -{{ drawer.cash_out_paise / 100 | currencyInr }}
+                </strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-title">Expected Closing</span>
+                <strong class="kpi-value">{{ drawer.expected_closing_paise / 100 | currencyInr }}</strong>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px;">
+              <div class="table-card" style="padding: 16px;">
+                <h4 style="margin: 0 0 10px 0;">Record Cash Movement</h4>
+                <div style="display: flex; flex-direction: column; gap: 10px;">
+                  <select class="form-select" [(ngModel)]="movementForm.movement_type">
+                    <option value="CASH_IN">Cash In</option>
+                    <option value="CASH_OUT">Cash Out</option>
+                    <option value="PETTY_CASH">Petty Cash</option>
+                    <option value="SAFE_DROP">Safe Drop</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    class="form-input"
+                    placeholder="Amount (₹)"
+                    [(ngModel)]="movementForm.amountRupees"
+                  />
+                  <input
+                    type="text"
+                    class="form-input"
+                    placeholder="Reason *"
+                    [(ngModel)]="movementForm.reason"
+                  />
+                  <button class="btn btn-secondary" [disabled]="isOpsBusy()" (click)="recordCashMovement()">
+                    Record Movement
+                  </button>
+                </div>
+              </div>
+
+              <div class="table-card" style="padding: 16px;">
+                <h4 style="margin: 0 0 10px 0;">Close Cash Shift</h4>
+                <div style="display: flex; flex-direction: column; gap: 10px;">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    class="form-input"
+                    placeholder="Actual Counted Cash (₹)"
+                    [(ngModel)]="closeDrawerForm.actualClosingRupees"
+                  />
+                  <div class="text-xs text-muted">
+                    Discrepancy preview:
+                    <strong
+                      [style.color]="
+                        closeDrawerDiscrepancyRupees() === 0 ? '#16a34a' : '#dc2626'
+                      "
+                    >
+                      {{ closeDrawerDiscrepancyRupees() | currencyInr }}
+                    </strong>
+                  </div>
+                  <input
+                    type="text"
+                    class="form-input"
+                    placeholder="Closing notes (optional)"
+                    [(ngModel)]="closeDrawerForm.notes"
+                  />
+                  <button class="btn btn-primary" [disabled]="isOpsBusy()" (click)="closeCashShift()">
+                    <i class="ph ph-lock"></i> Close Shift
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            @if (drawer.movements && drawer.movements.length > 0) {
+              <div class="table-card" style="margin-bottom: 16px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Type</th>
+                      <th>Reason</th>
+                      <th class="text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (m of drawer.movements; track m.id) {
+                      <tr>
+                        <td class="text-xs text-muted">{{ m.created_at | date: 'short' }}</td>
+                        <td><strong>{{ m.movement_type }}</strong></td>
+                        <td>{{ m.reason }}</td>
+                        <td class="text-right">{{ m.amount_paise / 100 | currencyInr }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          }
+
+          <div class="table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Opened</th>
+                  <th>Closed</th>
+                  <th>Status</th>
+                  <th class="text-right">Opening</th>
+                  <th class="text-right">Expected</th>
+                  <th class="text-right">Actual</th>
+                  <th class="text-right">Discrepancy</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (s of cashDrawerHistory(); track s.id) {
+                  <tr>
+                    <td class="text-xs">{{ s.opened_at | date: 'short' }}</td>
+                    <td class="text-xs">{{ s.closed_at ? (s.closed_at | date: 'short') : '—' }}</td>
+                    <td><strong>{{ s.status }}</strong></td>
+                    <td class="text-right">{{ s.opening_float_paise / 100 | currencyInr }}</td>
+                    <td class="text-right">{{ s.expected_closing_paise / 100 | currencyInr }}</td>
+                    <td class="text-right">
+                      {{ s.actual_closing_paise != null ? (s.actual_closing_paise / 100 | currencyInr) : '—' }}
+                    </td>
+                    <td class="text-right">
+                      @if (s.discrepancy_paise != null) {
+                        <strong [style.color]="s.discrepancy_paise === 0 ? '#16a34a' : '#dc2626'">
+                          {{ s.discrepancy_paise / 100 | currencyInr }}
+                        </strong>
+                      } @else {
+                        —
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="7" class="text-center text-muted" style="padding: 20px;">
+                      No cash drawer history yet.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+
+      <!-- P&L Accounting Tab -->
+      @if (activeReportTab() === 'pnl') {
+        <div class="metrics-section">
+          <div class="metrics-section-title" style="justify-content: space-between;">
+            <span style="display: flex; align-items: center; gap: 8px;">
+              <i class="ph ph-scales"></i>
+              <span>Profit &amp; Loss (P&amp;L) Statement</span>
+            </span>
+            <button class="btn btn-secondary btn-sm" (click)="loadPnlReport()">
+              <i class="ph ph-arrows-clockwise"></i> Refresh P&amp;L
+            </button>
+          </div>
+
+          @if (pnlReport(); as pnl) {
+            <div class="kpi-grid" style="margin-bottom: 16px;">
+              <div class="kpi-card">
+                <span class="kpi-title">Revenue</span>
+                <strong class="kpi-value">{{ pnl.revenue_paise / 100 | currencyInr }}</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-title">COGS + Wastage</span>
+                <strong class="kpi-value">
+                  {{ (pnl.cogs_paise + pnl.wastage_cost_paise) / 100 | currencyInr }}
+                </strong>
+                <span class="text-xs text-muted">
+                  COGS: {{ pnl.cogs_paise / 100 | currencyInr }} · Waste: {{ pnl.wastage_cost_paise / 100 | currencyInr }}
+                </span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-title">Gross Profit ({{ pnl.gross_margin_percent | number: '1.1-1' }}%)</span>
+                <strong class="kpi-value" style="color: #16a34a;">
+                  {{ pnl.gross_profit_paise / 100 | currencyInr }}
+                </strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-title">Operating Expenses</span>
+                <strong class="kpi-value">{{ pnl.operating_expenses_paise / 100 | currencyInr }}</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-title">Payroll Paid</span>
+                <strong class="kpi-value">{{ pnl.payroll_paid_paise / 100 | currencyInr }}</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-title">Net Profit ({{ pnl.net_margin_percent | number: '1.1-1' }}%)</span>
+                <strong
+                  class="kpi-value"
+                  [style.color]="pnl.net_profit_paise >= 0 ? '#16a34a' : '#dc2626'"
+                >
+                  {{ pnl.net_profit_paise / 100 | currencyInr }}
+                </strong>
+              </div>
+            </div>
+
+            <div class="table-card">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Expense Category</th>
+                    <th class="text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (cat of pnl.expenses_by_category; track cat.category) {
+                    <tr>
+                      <td><strong>{{ cat.category }}</strong></td>
+                      <td class="text-right">{{ cat.amount_paise / 100 | currencyInr }}</td>
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="2" class="text-center text-muted" style="padding: 16px;">
+                        No operating expenses in this period.
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <div class="table-card" style="padding: 24px; text-align: center;" class="text-muted">
+              Loading P&amp;L report...
+            </div>
+          }
         </div>
       }
 
@@ -2095,6 +2766,8 @@ export type ReportViewTab = 'overview' | 'revenue' | 'cogs' | 'wastage';
       @media print {
         .header-actions,
         .filter-toolbar,
+        .tabs-nav-bar,
+        .closing-controls,
         .modal-overlay,
         .btn {
           display: none !important;
@@ -2106,6 +2779,55 @@ export type ReportViewTab = 'overview' | 'revenue' | 'cogs' | 'wastage';
         .kpi-card {
           box-shadow: none !important;
           border-color: var(--color-border) !important;
+          break-inside: avoid;
+        }
+      }
+
+      .closing-controls {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .closing-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+        margin-top: 12px;
+
+        @media (max-width: 1024px) {
+          grid-template-columns: 1fr;
+        }
+      }
+      .closing-card {
+        background: var(--color-bone-light);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .closing-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.85rem;
+        color: var(--color-text-secondary);
+        padding: 4px 0;
+        border-bottom: 1px dashed var(--color-border-subtle);
+
+        &:last-child {
+          border-bottom: none;
+        }
+        &.closing-total {
+          padding-top: 8px;
+          margin-top: 4px;
+          border-top: 1px solid var(--color-border);
+          border-bottom: none;
+          font-size: 0.92rem;
+          color: var(--color-text-primary);
+          font-weight: 700;
         }
       }
     `,
@@ -2113,6 +2835,7 @@ export type ReportViewTab = 'overview' | 'revenue' | 'cogs' | 'wastage';
 })
 export class ReportsComponent {
   private dataService = inject(RestaurantDataService);
+  private api = inject(ApiClientService);
   private mock = this.dataService;
   private toastService = inject(ToastService);
 
@@ -2129,6 +2852,10 @@ export class ReportsComponent {
   );
   readonly isLoading = computed(() => this.isOrdersLoading() || this.isInventoryLoading());
   readonly isExporting = signal<boolean>(false);
+  readonly closingDate = signal<string>(formatLocalDate(new Date()));
+  readonly isClosingLoading = signal<boolean>(false);
+  readonly backendDailyClosing = signal<any | null>(null);
+  readonly backendStaffPerf = signal<any[] | null>(null);
 
   orders = this.mock.orders;
   categories = this.mock.categories;
@@ -2205,7 +2932,7 @@ export class ReportsComponent {
   netRevenue = computed(() => this.financialSummary().netRevenue);
   outstandingReceivables = computed(() => this.financialSummary().outstandingReceivables);
   fulfilledOrdersCount = computed(() => this.financialSummary().fulfilledOrdersCount);
-  totalTaxCollected = computed(() => this.financialSummary().totalTax);
+  totalTaxCollected = computed(() => this.financialSummary().netTax);
   paidOrdersCount = computed(() => this.financialSummary().paidOrdersCount);
   averageOrderValue = computed(() => this.financialSummary().averageOrderValue);
   hasEstimatedSettlements = computed(() => this.financialSummary().hasEstimatedSettlements);
@@ -2513,7 +3240,7 @@ export class ReportsComponent {
         value: tax,
         pct: getPct(tax),
         color: 'var(--color-taupe)',
-        sub: 'Billed government tax',
+        sub: 'Billed tax less proportional completed refund tax',
       },
       {
         label: 'Wastage Loss',
@@ -2734,40 +3461,474 @@ export class ReportsComponent {
     return { name, subtitle, icon, amount: 0, count: 0 };
   }
 
-  exportReport(): void {
-    const csvContent =
-      'data:text/csv;charset=utf-8,Metric,Value\n' +
-      `Date Range Window,"${this.dateRange().label}"\n` +
-      `Gross Sales,${this.grossSales()}\n` +
-      `Promotional Discounts,${this.totalDiscounts()}\n` +
-      `Net Sales,${this.netSales()}\n` +
-      `Collected Revenue,${this.collectedRevenue()}\n` +
-      `Completed Refunds,${this.totalRefunds()}\n` +
-      `Net Collections,${this.netCollections()}\n` +
-      `Outstanding Receivables,${this.outstandingReceivables()}\n` +
-      `Fulfilled Orders Count,${this.fulfilledOrdersCount()}\n` +
-      `Settled Orders Count,${this.paidOrdersCount()}\n` +
-      `Recipe COGS,${this.cogsSummary().totalCogs}\n` +
-      `Gross Profit,${this.cogsSummary().grossProfit}\n` +
-      `Gross Margin Pct,${this.cogsSummary().grossMarginPercentage}%\n` +
-      `Inventory Wastage Value,${this.wastageSummary().totalWastageValue}\n` +
-      `Total Taxes,${this.totalTaxCollected()}\n`;
+  staffReconciliation = computed(() => {
+    const remote = this.backendStaffPerf();
+    if (remote && remote.length > 0) {
+      const total = remote.reduce((s, r) => s + (r.total_sales_paise || 0) / 100, 0);
+      return remote.map((r) => {
+        const sales = Math.round(((r.total_sales_paise || 0) / 100) * 100) / 100;
+        return {
+          staffId: r.staff_id || r.name,
+          name: r.name || 'Staff',
+          role: r.role || 'STAFF',
+          ordersCount: Number(r.orders_count || 0),
+          cancelledCount: Number(r.cancelled_orders_count || 0),
+          discounts: 0,
+          totalSales: sales,
+          averageOrderValue: Math.round(((r.average_order_value_paise || 0) / 100) * 100) / 100,
+          sharePct: total > 0 ? Math.round((sales / total) * 100) : 0,
+        };
+      });
+    }
 
+    const staffList = this.mock.staffMembers();
+    const map = new Map<
+      string,
+      {
+        staffId: string;
+        name: string;
+        role: string;
+        ordersCount: number;
+        cancelledCount: number;
+        discounts: number;
+        totalSales: number;
+      }
+    >();
+
+    for (const ord of this.filteredOrders()) {
+      const sid = ord.serverStaffId || 'unassigned';
+      const member = staffList.find((s) => s.id === sid);
+      const entry = map.get(sid) || {
+        staffId: sid,
+        name: member ? member.name : sid === 'unassigned' ? 'Counter / Self-Order' : sid,
+        role: member ? member.role : 'STAFF',
+        ordersCount: 0,
+        cancelledCount: 0,
+        discounts: 0,
+        totalSales: 0,
+      };
+      if (ord.status === 'CANCELLED') {
+        entry.cancelledCount += 1;
+      } else {
+        entry.ordersCount += 1;
+        entry.discounts += ord.discountAmount || 0;
+        entry.totalSales += ord.totalAmount || 0;
+      }
+      map.set(sid, entry);
+    }
+
+    const rows = Array.from(map.values());
+    const grandTotal = rows.reduce((s, r) => s + r.totalSales, 0);
+    return rows
+      .map((r) => ({
+        ...r,
+        discounts: Math.round(r.discounts * 100) / 100,
+        totalSales: Math.round(r.totalSales * 100) / 100,
+        averageOrderValue:
+          r.ordersCount > 0 ? Math.round((r.totalSales / r.ordersCount) * 100) / 100 : 0,
+        sharePct: grandTotal > 0 ? Math.round((r.totalSales / grandTotal) * 100) : 0,
+      }))
+      .sort((a, b) => b.totalSales - a.totalSales);
+  });
+
+  effectiveDailyClosing = computed(() => {
+    const remote = this.backendDailyClosing();
+    if (remote && remote.sales) {
+      const sales = remote.sales || {};
+      const col = remote.collections || {};
+      const ref = remote.refunds || {};
+      const rec = remote.receivables || {};
+      const inv = remote.inventory || {};
+      const p = (v: any) => Math.round((Number(v || 0) / 100) * 100) / 100;
+      const totalCol = p(col.total_collections_paise);
+      const totalRef = p(ref.total_refunds_paise);
+      const netCol =
+        remote.net_collections_paise !== undefined
+          ? p(remote.net_collections_paise)
+          : Math.round((totalCol - totalRef) * 100) / 100;
+      const staffPerf = Array.isArray(remote.staff_performance)
+        ? remote.staff_performance.map((r: any) => ({
+            staffId: r.staff_id || r.name,
+            name: r.name || 'Staff',
+            role: r.role || 'STAFF',
+            ordersCount: Number(r.orders_count || 0),
+            cancelledCount: Number(r.cancelled_orders_count || 0),
+            totalSales: p(r.total_sales_paise),
+            averageOrderValue: p(r.average_order_value_paise),
+          }))
+        : [];
+      return {
+        grossSales: p(sales.gross_sales_paise),
+        totalDiscounts: p(sales.total_discount_paise),
+        totalTax: p(sales.total_tax_paise),
+        serviceChargeAndRoundOff:
+          p(sales.total_service_charge_paise) + p(sales.total_round_off_paise),
+        netSales: p(sales.net_sales_paise),
+        orderCount: Number(sales.order_count || 0),
+        cashCollections: p(col.cash_collections_paise),
+        upiCollections: p(col.upi_collections_paise),
+        otherCollections: p(col.card_collections_paise) + p(col.other_collections_paise),
+        totalCollections: totalCol,
+        totalRefunds: totalRef,
+        completedRefundCount: Number(ref.completed_refund_count || 0),
+        netCollections: netCol,
+        outstandingReceivables: p(rec.total_receivables_paise),
+        cogs: p(inv.cogs_paise ?? inv.food_cost_paise),
+        grossProfit: p(inv.gross_profit_paise),
+        grossMarginPct: Number(inv.gross_margin_percent || 0),
+        wastageCost: p(inv.wastage_cost_paise),
+        staffPerformance: staffPerf,
+      };
+    }
+
+    // Fallback: compute from client state for the selected closingDate
+    const dStr = this.closingDate();
+    const dayRange: DateRangeFilter = computeDateRange('custom', dStr, dStr);
+    const daySummary = calculateFinancialSummary(
+      this.orders(),
+      this.mock.splitBills(),
+      this.mock.refunds(),
+      dayRange,
+    );
+    const dayOrders = this.orders().filter((o) => isTimestampInRange(o.createdAt, dayRange));
+    const dayMovements = this.mock
+      .stockMovements()
+      .filter((m) => isTimestampInRange(m.timestamp, dayRange));
+    const dayWastage = calculateWastageSummary(dayMovements, this.mock.ingredients());
+    const dayCogs = calculateCogsSummary(
+      dayOrders.filter(
+        (o) => o.status === 'DISPATCHED' || o.status === 'SERVED' || o.status === 'COMPLETED',
+      ),
+      this.mock.recipes(),
+      this.mock.ingredients(),
+      this.mock.splitBills(),
+      this.mock.refunds(),
+      dayMovements,
+      dayRange,
+    );
+
+    let cash = 0;
+    let upi = 0;
+    let other = 0;
+    for (const o of dayOrders) {
+      if (o.status === 'CANCELLED') continue;
+      if (o.paymentStatus === 'PAID' || o.paymentStatus === 'REFUNDED') {
+        const m = (o.paymentMethod || 'UPI').toUpperCase();
+        if (m === 'CASH') cash += o.totalAmount || 0;
+        else if (m === 'UPI') upi += o.totalAmount || 0;
+        else other += o.totalAmount || 0;
+      }
+    }
+
+    return {
+      grossSales: daySummary.grossSales,
+      totalDiscounts: daySummary.totalDiscounts,
+      totalTax: daySummary.netTax,
+      serviceChargeAndRoundOff: 0,
+      netSales: daySummary.netSales,
+      orderCount: dayOrders.filter((o) => o.status !== 'CANCELLED').length,
+      cashCollections: Math.round(cash * 100) / 100,
+      upiCollections: Math.round(upi * 100) / 100,
+      otherCollections: Math.round(other * 100) / 100,
+      totalCollections: daySummary.collectedRevenue,
+      totalRefunds: daySummary.totalRefunds,
+      completedRefundCount: daySummary.completedRefundsCount,
+      netCollections: daySummary.netCollections,
+      outstandingReceivables: daySummary.outstandingReceivables,
+      cogs: dayCogs.totalCogs,
+      grossProfit: dayCogs.grossProfit,
+      grossMarginPct: dayCogs.grossMarginPercentage,
+      wastageCost: dayWastage.totalWastageValue,
+      staffPerformance: this.staffReconciliation(),
+    };
+  });
+
+  loadDailyClosingReport(): void {
+    const dStr = this.closingDate();
+    if (!dStr) return;
+    this.isClosingLoading.set(true);
+    this.dataService.fetchDailyClosingReport(dStr).subscribe({
+      next: (res) => {
+        this.backendDailyClosing.set(res?.data || res || null);
+        this.isClosingLoading.set(false);
+      },
+      error: () => {
+        this.backendDailyClosing.set(null);
+        this.isClosingLoading.set(false);
+      },
+    });
+  }
+
+  refreshStaffPerformance(): void {
+    const dr = this.dateRange();
+    if (!dr.isValid) return;
+    const startIso = new Date(dr.startMs).toISOString();
+    const endIso = new Date(dr.endMs).toISOString();
+    this.dataService.fetchStaffPerformanceReport(startIso, endIso).subscribe({
+      next: (res: any) => {
+        const rows = Array.isArray(res) ? res : res?.data || [];
+        this.backendStaffPerf.set(rows);
+        this.toastService.success('Staff reconciliation metrics synced');
+      },
+      error: () => {
+        this.backendStaffPerf.set(null);
+        this.toastService.info('Using local order data for staff reconciliation');
+      },
+    });
+  }
+
+  exportReport(): void {
+    const lines: string[] = [
+      'Section,Metric,Value,Extra',
+      `Summary,Date Range Window,"${this.dateRange().label}",`,
+      `Summary,Gross Sales,${this.grossSales()},`,
+      `Summary,Promotional Discounts,${this.totalDiscounts()},`,
+      `Summary,Net Sales,${this.netSales()},`,
+      `Summary,Collected Revenue,${this.collectedRevenue()},`,
+      `Summary,Completed Refunds,${this.totalRefunds()},`,
+      `Summary,Net Collections (Payments - Refunds),${this.netCollections()},`,
+      `Summary,Outstanding Receivables,${this.outstandingReceivables()},`,
+      `Summary,Fulfilled Orders Count,${this.fulfilledOrdersCount()},`,
+      `Summary,Settled Orders Count,${this.paidOrdersCount()},`,
+      `Summary,Recipe COGS,${this.cogsSummary().totalCogs},`,
+      `Summary,Gross Profit,${this.cogsSummary().grossProfit},`,
+      `Summary,Gross Margin Pct,${this.cogsSummary().grossMarginPercentage}%,`,
+      `Summary,Inventory Wastage Value,${this.wastageSummary().totalWastageValue},`,
+      `Summary,Net Taxes After Refunds,${this.totalTaxCollected()},`,
+    ];
+
+    for (const mode of this.paymentBreakdown()) {
+      lines.push(`Payment Mode,"${mode.name}",${mode.amount},${mode.count} settled (${mode.percentage}%)`);
+    }
+    for (const cat of this.categoryBreakdown()) {
+      lines.push(`Category,"${cat.name}",${cat.amount},${cat.quantity} sold (${cat.percentage}%)`);
+    }
+    for (const st of this.staffReconciliation()) {
+      lines.push(
+        `Staff Reconciliation,"${st.name} (${st.role})",${st.totalSales},${st.ordersCount} orders / ${st.cancelledCount} cancelled`,
+      );
+    }
+    for (const rs of this.wastageSummary().byReason) {
+      lines.push(
+        `Wastage Reason,"${this.formatReasonLabel(rs.reason)}",${rs.totalValue},${rs.movementCount} events`,
+      );
+    }
+
+    if (this.activeReportTab() === 'closing') {
+      const c = this.effectiveDailyClosing();
+      lines.push(`Daily Closing (${this.closingDate()}),Gross Sales,${c.grossSales},`);
+      lines.push(`Daily Closing (${this.closingDate()}),Net Collections,${c.netCollections},`);
+      lines.push(`Daily Closing (${this.closingDate()}),Refunds,${c.totalRefunds},`);
+      lines.push(`Daily Closing (${this.closingDate()}),Wastage,${c.wastageCost},`);
+    }
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + lines.join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
     link.setAttribute(
       'download',
-      `GuruKripa_Dhaba_Sales_Report_${new Date().toISOString().slice(0, 10)}.csv`,
+      `GuruKripa_Dhaba_Report_${this.activeReportTab()}_${new Date().toISOString().slice(0, 10)}.csv`,
     );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
 
-    this.toastService.success('Exported Sales & COGS Report to CSV');
+    this.toastService.success('Exported Report to CSV');
   }
 
   printReport(): void {
     window.print();
+  }
+
+  // =========================================================================
+  // Phase 8: Expenses, Cash Drawer & P&L Accounting
+  // =========================================================================
+  readonly isOpsBusy = signal<boolean>(false);
+  readonly expenses = signal<ExpenseDto[]>([]);
+  readonly currentDrawer = signal<CashDrawerSessionDto | null>(null);
+  readonly cashDrawerHistory = signal<CashDrawerSessionDto[]>([]);
+  readonly pnlReport = signal<PnlReportDto | null>(null);
+
+  readonly totalExpensesRupees = computed(
+    () => this.expenses().reduce((sum, e) => sum + (e.amount_paise || 0), 0) / 100,
+  );
+
+  expenseForm = {
+    category: 'SUPPLIES',
+    description: '',
+    amountRupees: 0,
+    payment_method: 'CASH',
+    expense_date: formatLocalDate(new Date()),
+    vendor_name: '',
+  };
+
+  openDrawerForm = { openingFloatRupees: 0, notes: '' };
+  movementForm: {
+    movement_type: 'CASH_IN' | 'CASH_OUT' | 'SAFE_DROP' | 'PETTY_CASH';
+    amountRupees: number;
+    reason: string;
+  } = { movement_type: 'PETTY_CASH', amountRupees: 0, reason: '' };
+  closeDrawerForm = { actualClosingRupees: 0, notes: '' };
+
+  readonly closeDrawerDiscrepancyRupees = computed(() => {
+    const expected = (this.currentDrawer()?.expected_closing_paise || 0) / 100;
+    return (this.closeDrawerForm.actualClosingRupees || 0) - expected;
+  });
+
+  private getRangeQueryParams(): { start_date?: string; end_date?: string } {
+    const dr = this.dateRange();
+    if (dr.preset === 'all' || !dr.isValid) return {};
+    return {
+      ...(dr.startDate ? { start_date: dr.startDate } : {}),
+      ...(dr.endDate ? { end_date: dr.endDate } : {}),
+    };
+  }
+
+  loadExpenses(): void {
+    this.api.get<ExpenseDto[]>('/expenses', this.getRangeQueryParams()).subscribe({
+      next: (list) => this.expenses.set(list || []),
+      error: (err) => this.toastService.error(err?.message || 'Failed to load expenses'),
+    });
+  }
+
+  createExpense(): void {
+    const amountPaise = Math.round((this.expenseForm.amountRupees || 0) * 100);
+    if (!this.expenseForm.description.trim() || amountPaise <= 0) {
+      this.toastService.error('Description and positive amount are required');
+      return;
+    }
+    this.isOpsBusy.set(true);
+    this.api
+      .post<ExpenseDto>('/expenses', {
+        category: this.expenseForm.category,
+        description: this.expenseForm.description.trim(),
+        amount_paise: amountPaise,
+        payment_method: this.expenseForm.payment_method,
+        expense_date: this.expenseForm.expense_date || formatLocalDate(new Date()),
+        vendor_name: this.expenseForm.vendor_name.trim() || null,
+      })
+      .subscribe({
+        next: () => {
+          this.isOpsBusy.set(false);
+          this.expenseForm.description = '';
+          this.expenseForm.amountRupees = 0;
+          this.expenseForm.vendor_name = '';
+          this.toastService.success('Expense recorded');
+          this.loadExpenses();
+        },
+        error: (err) => {
+          this.isOpsBusy.set(false);
+          this.toastService.error(err?.message || 'Failed to record expense');
+        },
+      });
+  }
+
+  deleteExpense(id: string): void {
+    this.isOpsBusy.set(true);
+    this.api.delete<null>(`/expenses/${id}`).subscribe({
+      next: () => {
+        this.isOpsBusy.set(false);
+        this.toastService.success('Expense deleted');
+        this.loadExpenses();
+      },
+      error: (err) => {
+        this.isOpsBusy.set(false);
+        this.toastService.error(err?.message || 'Failed to delete expense');
+      },
+    });
+  }
+
+  loadCashDrawer(): void {
+    this.api.get<CashDrawerSessionDto | null>('/cash-drawer/current').subscribe({
+      next: (session) => {
+        this.currentDrawer.set(session);
+        if (session) {
+          this.closeDrawerForm.actualClosingRupees = session.expected_closing_paise / 100;
+        }
+      },
+      error: (err) => this.toastService.error(err?.message || 'Failed to load current cash drawer'),
+    });
+    this.api.get<CashDrawerSessionDto[]>('/cash-drawer/history').subscribe({
+      next: (list) => this.cashDrawerHistory.set(list || []),
+      error: () => {},
+    });
+  }
+
+  openCashShift(): void {
+    this.isOpsBusy.set(true);
+    this.api
+      .post<CashDrawerSessionDto>('/cash-drawer/open', {
+        opening_float_paise: Math.round((this.openDrawerForm.openingFloatRupees || 0) * 100),
+        notes: this.openDrawerForm.notes.trim() || null,
+      })
+      .subscribe({
+        next: () => {
+          this.isOpsBusy.set(false);
+          this.openDrawerForm = { openingFloatRupees: 0, notes: '' };
+          this.toastService.success('Cash shift opened');
+          this.loadCashDrawer();
+        },
+        error: (err) => {
+          this.isOpsBusy.set(false);
+          this.toastService.error(err?.message || 'Failed to open cash shift');
+        },
+      });
+  }
+
+  recordCashMovement(): void {
+    const amountPaise = Math.round((this.movementForm.amountRupees || 0) * 100);
+    if (amountPaise <= 0 || !this.movementForm.reason.trim()) {
+      this.toastService.error('Positive amount and reason are required');
+      return;
+    }
+    this.isOpsBusy.set(true);
+    this.api
+      .post<CashMovementDto>('/cash-drawer/movement', {
+        movement_type: this.movementForm.movement_type,
+        amount_paise: amountPaise,
+        reason: this.movementForm.reason.trim(),
+      })
+      .subscribe({
+        next: () => {
+          this.isOpsBusy.set(false);
+          this.movementForm.amountRupees = 0;
+          this.movementForm.reason = '';
+          this.toastService.success('Cash movement recorded');
+          this.loadCashDrawer();
+        },
+        error: (err) => {
+          this.isOpsBusy.set(false);
+          this.toastService.error(err?.message || 'Failed to record cash movement');
+        },
+      });
+  }
+
+  closeCashShift(): void {
+    this.isOpsBusy.set(true);
+    this.api
+      .post<CashDrawerSessionDto>('/cash-drawer/close', {
+        actual_closing_paise: Math.round((this.closeDrawerForm.actualClosingRupees || 0) * 100),
+        notes: this.closeDrawerForm.notes.trim() || null,
+      })
+      .subscribe({
+        next: () => {
+          this.isOpsBusy.set(false);
+          this.closeDrawerForm = { actualClosingRupees: 0, notes: '' };
+          this.toastService.success('Cash shift closed');
+          this.loadCashDrawer();
+        },
+        error: (err) => {
+          this.isOpsBusy.set(false);
+          this.toastService.error(err?.message || 'Failed to close cash shift');
+        },
+      });
+  }
+
+  loadPnlReport(): void {
+    this.api.get<PnlReportDto>('/reports/pnl', this.getRangeQueryParams()).subscribe({
+      next: (pnl) => this.pnlReport.set(pnl),
+      error: (err) => this.toastService.error(err?.message || 'Failed to load P&L report'),
+    });
   }
 }
