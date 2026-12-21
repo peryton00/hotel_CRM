@@ -144,6 +144,27 @@ pub(super) fn routes() -> Router<StaffState> {
         .route("/api/v1/printers/queue", get(printers_queue_list))
         .route("/api/v1/printers/queue/retry", post(printers_queue_retry))
 }
+pub(crate) async fn restaurant_tax_rates(
+    db: &mut SqliteConnection,
+    rid: &str,
+) -> Result<(f64, f64, f64, f64), sqlx::Error> {
+    let (gst_rate, cgst_opt, sgst_opt, service): (f64, Option<f64>, Option<f64>, f64) =
+        sqlx::query_as(
+            "SELECT gst_rate, cgst_rate, sgst_rate, service_charge_rate FROM restaurants WHERE id=?",
+        )
+        .bind(rid)
+        .fetch_one(db)
+        .await?;
+    let cgst = cgst_opt.unwrap_or(gst_rate / 2.0);
+    let sgst = sgst_opt.unwrap_or(gst_rate / 2.0);
+    let effective_gst = if cgst_opt.is_some() || sgst_opt.is_some() {
+        cgst + sgst
+    } else {
+        gst_rate
+    };
+    Ok((effective_gst, cgst, sgst, service))
+}
+
 pub(crate) async fn snapshot(
     db: &mut SqliteConnection,
     rid: &str,
@@ -155,15 +176,27 @@ pub(crate) async fn snapshot(
         .fetch_optional(&mut *db)
         .await?
         .ok_or_else(missing)?;
+    let (_, cgst_rate, sgst_rate, _) = restaurant_tax_rates(&mut *db, rid).await?;
     let items =
         sqlx::query("SELECT *,name AS item_name FROM order_items WHERE order_id=? ORDER BY rowid")
             .bind(id)
-            .fetch_all(db)
+            .fetch_all(&mut *db)
             .await?
             .into_iter()
             .map(record)
             .collect::<Result<Vec<_>, _>>()?;
     let mut value = record(order)?;
+    let tax_paise = value["tax_paise"].as_i64().unwrap_or(0);
+    let rate_sum = cgst_rate + sgst_rate;
+    let cgst_paise = if rate_sum > 0.0 {
+        ((tax_paise as f64) * (cgst_rate / rate_sum)).round() as i64
+    } else {
+        tax_paise / 2
+    };
+    value["cgst_rate"] = json!(cgst_rate);
+    value["sgst_rate"] = json!(sgst_rate);
+    value["cgst_paise"] = json!(cgst_paise);
+    value["sgst_paise"] = json!(tax_paise - cgst_paise);
     value["items"] = json!(items);
     Ok(value)
 }
@@ -237,11 +270,7 @@ async fn create(
         return ok(snapshot(&mut tx, &rid, &id).await?);
     }
     let (subtotal, lines) = price_lines(&mut tx, &rid, req.items).await?;
-    let (tax, service): (f64, f64) =
-        sqlx::query_as("SELECT gst_rate,service_charge_rate FROM restaurants WHERE id=?")
-            .bind(&rid)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (tax, _, _, service) = restaurant_tax_rates(&mut tx, &rid).await?;
     let phone = req.customer_phone.clone();
     let coupon = if let Some(code) = req.applied_coupon_code.as_deref() {
         Some(coupons::quote(&mut tx, &rid, code, subtotal, phone.as_deref(), Some(&id)).await?)
@@ -537,7 +566,15 @@ async fn record_payment(
         return Ok(data);
     }
     if req.discount_paise.is_some() || req.applied_coupon_code.is_some() {
-        let (subtotal,tax,service,already_split):(i64,f64,f64,bool)=sqlx::query_as("SELECT o.subtotal_paise,r.gst_rate,r.service_charge_rate,o.is_split FROM orders o JOIN restaurants r ON r.id=o.restaurant_id WHERE o.id=? AND r.id=? AND payment_status='UNPAID'").bind(&id).bind(rid).fetch_optional(&mut *db).await?.ok_or_else(missing)?;
+        let (subtotal, already_split): (i64, bool) = sqlx::query_as(
+            "SELECT subtotal_paise,is_split FROM orders WHERE id=? AND restaurant_id=? AND payment_status='UNPAID'",
+        )
+        .bind(&id)
+        .bind(rid)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or_else(missing)?;
+        let (tax, _, _, service) = restaurant_tax_rates(db, rid).await?;
         let customer_phone: Option<String> =
             sqlx::query_scalar("SELECT customer_phone_e164 FROM orders WHERE id=?")
                 .bind(&id)
@@ -1748,11 +1785,7 @@ async fn edit_lines(
     } else {
         old["discount_paise"].as_i64().unwrap_or(0).min(subtotal)
     };
-    let (tax, service): (f64, f64) =
-        sqlx::query_as("SELECT gst_rate,service_charge_rate FROM restaurants WHERE id=?")
-            .bind(&rid)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (tax, _, _, service) = restaurant_tax_rates(&mut tx, &rid).await?;
     let b = OrderService::calculate_bill(subtotal, discount, tax, service, true);
     sqlx::query("UPDATE orders SET subtotal_paise=?,discount_paise=?,tax_paise=?,round_off_paise=?,service_charge_paise=?,total_amount_paise=?,notes=coalesce(?,notes),customer_name=coalesce(?,customer_name),customer_phone_e164=coalesce(?,customer_phone_e164),updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(subtotal).bind(discount).bind(b.tax_paise).bind(b.round_off_paise).bind(b.service_charge_paise).bind(b.final_amount_paise).bind(req.notes).bind(req.customer_name).bind(phone).bind(&id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM order_items WHERE order_id=?")

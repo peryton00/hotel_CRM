@@ -2919,21 +2919,17 @@ export class InvoicePreviewComponent implements OnInit {
   restaurant = this.mock.restaurant;
 
   getOrderCgstRate(ord: Order | null | undefined): number {
-    if (!ord) return this.restaurant()?.taxSettings?.cgstRate ?? 2.5;
-    if (typeof (ord as any).cgstRate === 'number' && (ord as any).cgstRate > 0)
-      return (ord as any).cgstRate;
-    if (typeof (ord as any).cgst_rate === 'number' && (ord as any).cgst_rate > 0)
-      return (ord as any).cgst_rate;
-    return this.restaurant()?.taxSettings?.cgstRate ?? 2.5;
+    if (!ord) return this.restaurant()?.taxSettings?.cgstRate ?? 0;
+    if (typeof (ord as any).cgstRate === 'number') return (ord as any).cgstRate;
+    if (typeof (ord as any).cgst_rate === 'number') return (ord as any).cgst_rate;
+    return this.restaurant()?.taxSettings?.cgstRate ?? 0;
   }
 
   getOrderSgstRate(ord: Order | null | undefined): number {
-    if (!ord) return this.restaurant()?.taxSettings?.sgstRate ?? 2.5;
-    if (typeof (ord as any).sgstRate === 'number' && (ord as any).sgstRate > 0)
-      return (ord as any).sgstRate;
-    if (typeof (ord as any).sgst_rate === 'number' && (ord as any).sgst_rate > 0)
-      return (ord as any).sgst_rate;
-    return this.restaurant()?.taxSettings?.sgstRate ?? 2.5;
+    if (!ord) return this.restaurant()?.taxSettings?.sgstRate ?? 0;
+    if (typeof (ord as any).sgstRate === 'number') return (ord as any).sgstRate;
+    if (typeof (ord as any).sgst_rate === 'number') return (ord as any).sgst_rate;
+    return this.restaurant()?.taxSettings?.sgstRate ?? 0;
   }
 
   orderId = signal<string>('');
@@ -2962,7 +2958,12 @@ export class InvoicePreviewComponent implements OnInit {
     }
     const ord = this.effectiveOrder();
     if (!ord) return '';
-    return buildWhatsAppBillMessage(this.restaurant()?.name || 'Restaurant', ord, this.splitBill());
+    return buildWhatsAppBillMessage(
+      this.restaurant()?.name || 'Restaurant',
+      ord,
+      this.splitBill(),
+      this.restaurant()?.whatsappTemplates?.bill,
+    );
   });
 
   whatsAppWebUrl = computed(() => {

@@ -504,6 +504,29 @@ pub async fn open(
     Ok(pool)
 }
 
+fn load_or_create_session_secret(directory: &Path) -> String {
+    if let Ok(env_secret) = std::env::var("POS_SESSION_SECRET") {
+        let trimmed = env_secret.trim();
+        if trimmed.len() >= 32 {
+            return trimmed.to_string();
+        }
+    }
+    let secret_path = directory.join("session.secret");
+    if let Ok(existing) = std::fs::read_to_string(&secret_path) {
+        let trimmed = existing.trim();
+        if trimmed.len() >= 32 {
+            return trimmed.to_string();
+        }
+    }
+    let generated = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let _ = std::fs::write(&secret_path, &generated);
+    generated
+}
+
 /// Serve the SQLite-backed desktop endpoints on the till's loopback interface.
 pub async fn serve(
     directory: &Path,
@@ -524,7 +547,8 @@ pub async fn serve(
     let backup_pool = pool.clone();
     let wa_pool = pool.clone();
     let backup_dir = directory.to_path_buf();
-    let staff = crate::sqlite_staff::routes(pool.clone());
+    let session_secret = load_or_create_session_secret(directory);
+    let staff = crate::sqlite_staff::routes_with_secret(pool.clone(), session_secret);
     let router = Router::new()
         .route("/api/v1/health", get(health)).route("/health",get(health)).route("/health/live",get(crate::routes::health::liveness)).route("/health/ready",get(health)).route("/api/v1/health/live",get(crate::routes::health::liveness)).route("/api/v1/health/ready",get(health))
         .fallback(|| async {

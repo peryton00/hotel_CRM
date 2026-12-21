@@ -221,13 +221,12 @@ export class RestaurantDataService {
   }
 
   async refreshSyncStatus(): Promise<void> {
-    if (typeof window === 'undefined') return;
-    const hasAuth =
-      !!this.adminAuth.currentUser() ||
-      !!localStorage.getItem('sb-access-token') ||
-      !!localStorage.getItem('supabase_auth_token') ||
-      !environment.production;
-    if (!hasAuth) return;
+    if (typeof window === 'undefined' || !this.adminAuth.isAuthenticated()) return;
+    const token =
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem('sb-access-token') || localStorage.getItem('supabase_auth_token')
+        : null;
+    if (!token || token === 'undefined' || token === 'null') return;
 
     try {
       const res = await firstValueFrom(
@@ -570,8 +569,10 @@ export class RestaurantDataService {
         this.splitBills.set(cachedSplitBills);
       }
 
-      this.loadAuthoritativeData();
-      this.startSyncStatusPolling();
+      if (this.adminAuth.isAuthenticated()) {
+        this.loadAuthoritativeData();
+        this.startSyncStatusPolling();
+      }
 
       // Whenever isOnline transitions to true, flush queued offline operations and reload authoritative data
       let wasOnline = this.isOnline();
@@ -579,6 +580,7 @@ export class RestaurantDataService {
         const online = this.isOnline();
         if (online && !wasOnline) {
           wasOnline = true;
+          if (!this.adminAuth.isAuthenticated()) return;
           void this.refreshSyncStatus();
           if (this.offlineOutbox().length > 0) {
             this.flushOfflineQueue();
@@ -595,6 +597,8 @@ export class RestaurantDataService {
       // Listen to Authentication events and log immutable login/logout audit trails
       this.adminAuth.authEvent$.subscribe((evt) => {
         if (evt.type === 'LOGIN' && evt.user) {
+          this.loadAuthoritativeData();
+          this.startSyncStatusPolling();
           this.connectOrderWebSocket();
           void this.refreshSyncStatus();
           this.recordAuditLog({
@@ -631,6 +635,7 @@ export class RestaurantDataService {
    * If the API fails, sets apiError without silent fallback to mock data.
    */
   loadAuthoritativeData(): void {
+    if (!this.adminAuth.isAuthenticated()) return;
     if (['ADMIN', 'MANAGER'].includes(this.adminAuth.currentUser()?.role?.toUpperCase() || '')) {
       this.api.get<LoyaltyMilestoneRewardConfig | null>('/reward-policy').subscribe({
         next: (config) => {
@@ -719,13 +724,13 @@ export class RestaurantDataService {
                   ? Number(res.cgst_rate)
                   : res.gst_rate !== undefined && res.gst_rate !== null
                     ? Number(res.gst_rate) / 2
-                    : (cached?.taxSettings?.cgstRate ?? 2.5),
+                    : (cached?.taxSettings?.cgstRate ?? 0),
               sgstRate:
                 res.sgst_rate !== undefined && res.sgst_rate !== null
                   ? Number(res.sgst_rate)
                   : res.gst_rate !== undefined && res.gst_rate !== null
                     ? Number(res.gst_rate) / 2
-                    : (cached?.taxSettings?.sgstRate ?? 2.5),
+                    : (cached?.taxSettings?.sgstRate ?? 0),
               serviceChargeRate:
                 res.service_charge_rate !== undefined && res.service_charge_rate !== null
                   ? Number(res.service_charge_rate)
@@ -1318,8 +1323,8 @@ export class RestaurantDataService {
       Math.round(
         items.reduce((s, it) => s + (it.itemTotal || it.unitPrice * it.quantity), 0) * 100,
       ) / 100;
-    const cgstRate = order.cgstRate ?? this.restaurant()?.taxSettings?.cgstRate ?? 2.5;
-    const sgstRate = order.sgstRate ?? this.restaurant()?.taxSettings?.sgstRate ?? 2.5;
+    const cgstRate = order.cgstRate ?? this.restaurant()?.taxSettings?.cgstRate ?? 0;
+    const sgstRate = order.sgstRate ?? this.restaurant()?.taxSettings?.sgstRate ?? 0;
     const cgstAmount = Math.round(subtotal * (cgstRate / 100) * 100) / 100;
     const sgstAmount = Math.round(subtotal * (sgstRate / 100) * 100) / 100;
     const taxAmount = Math.round((cgstAmount + sgstAmount) * 100) / 100;
@@ -1629,24 +1634,27 @@ export class RestaurantDataService {
           : 0;
     const discountAmount = discountPaise / 100;
 
-    const taxablePaise = subtotalPaise - discountPaise;
+    const restTax = this.restaurant()?.taxSettings;
     const orderCgstRate =
       base.cgst_rate !== undefined && base.cgst_rate !== null
         ? Number(base.cgst_rate)
-        : taxablePaise > 0
-          ? Math.round((taxPaise / taxablePaise) * 50.0 * 10) / 10
-          : 2.5;
+        : (restTax?.cgstRate ?? 0);
     const orderSgstRate =
       base.sgst_rate !== undefined && base.sgst_rate !== null
         ? Number(base.sgst_rate)
-        : taxablePaise > 0
-          ? Math.round((taxPaise / taxablePaise) * 50.0 * 10) / 10
-          : 2.5;
+        : (restTax?.sgstRate ?? 0);
     const totalTax = taxPaise / 100;
     const rateSum = orderCgstRate + orderSgstRate;
     const calculatedCgst =
-      rateSum > 0 ? Math.round(totalTax * (orderCgstRate / rateSum) * 100) / 100 : totalTax / 2;
-    const calculatedSgst = Math.round((totalTax - calculatedCgst) * 100) / 100;
+      base.cgst_paise !== undefined && base.cgst_paise !== null
+        ? Number(base.cgst_paise) / 100
+        : rateSum > 0
+          ? Math.round(totalTax * (orderCgstRate / rateSum) * 100) / 100
+          : totalTax / 2;
+    const calculatedSgst =
+      base.sgst_paise !== undefined && base.sgst_paise !== null
+        ? Number(base.sgst_paise) / 100
+        : Math.round((totalTax - calculatedCgst) * 100) / 100;
 
     return {
       id: base.id,
@@ -3462,7 +3470,7 @@ export class RestaurantDataService {
     );
     const settings = this.restaurant()?.taxSettings;
     const taxRate =
-      (settings?.cgstRate ?? order.cgstRate ?? 2.5) + (settings?.sgstRate ?? order.sgstRate ?? 2.5);
+      (settings?.cgstRate ?? order.cgstRate ?? 0) + (settings?.sgstRate ?? order.sgstRate ?? 0);
     const taxPaise = Math.round((taxablePaise * taxRate) / 100);
     const servicePaise = Math.round(
       (Math.round(combinedSubtotal * 100) *
@@ -3499,7 +3507,7 @@ export class RestaurantDataService {
     const now = payment.settled_at || new Date().toISOString();
     const cgstPaise =
       taxRate > 0
-        ? Math.round((taxPaise * (settings?.cgstRate ?? order.cgstRate ?? 2.5)) / taxRate)
+        ? Math.round((taxPaise * (settings?.cgstRate ?? order.cgstRate ?? 0)) / taxRate)
         : 0;
     const settledOrder: Order = {
       ...order,

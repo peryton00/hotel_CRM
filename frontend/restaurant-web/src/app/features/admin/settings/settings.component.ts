@@ -18,6 +18,10 @@ import {
 import { EscPosPrinterConfig } from '../../../core/utils/escpos.util';
 import { AuditLogEntry } from '../../../core/models/audit.model';
 import { WhatsAppBridgeService } from '../../../core/services/whatsapp-bridge.service';
+import {
+  DEFAULT_WA_BILL_TEMPLATE,
+  getWhatsAppPhoneDigits,
+} from '../../../core/utils/whatsapp-bill.util';
 
 type SettingsTab =
   | 'general'
@@ -1515,7 +1519,16 @@ interface WhatsAppOutboxSummary {
                       </p>
                     </div>
                   </div>
-                  <div class="panel-actions">
+                  <div class="panel-actions" style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-sm pill-btn"
+                      (click)="setCurrentTemplateAsDefault()"
+                      title="Save this template as the active default for customer messages"
+                    >
+                      <i class="ph ph-check-circle"></i>
+                      <span>Set as Default</span>
+                    </button>
                     <button
                       type="button"
                       class="btn btn-secondary btn-sm pill-btn"
@@ -1557,6 +1570,15 @@ interface WhatsAppOutboxSummary {
                     <i class="ph ph-x-circle"></i>
                     <span>Reservation Cancelled</span>
                   </button>
+                  <button
+                    type="button"
+                    class="wa-tpl-tab-btn"
+                    [class.active]="activeWaTemplateTab === 'bill'"
+                    (click)="activeWaTemplateTab = 'bill'"
+                  >
+                    <i class="ph ph-receipt"></i>
+                    <span>Digital Bill / Receipt</span>
+                  </button>
                 </div>
 
                 <!-- Template Customizer & Live Phone Simulator Grid -->
@@ -1590,39 +1612,84 @@ interface WhatsAppOutboxSummary {
                         >
                           + &#123;date&#125;
                         </button>
-                        <button
-                          type="button"
-                          class="wa-token-chip"
-                          (click)="insertToken('{time}')"
-                          title="Inserts reservation time"
-                        >
-                          + &#123;time&#125;
-                        </button>
-                        <button
-                          type="button"
-                          class="wa-token-chip"
-                          (click)="insertToken('{guests}')"
-                          title="Inserts number of guests"
-                        >
-                          + &#123;guests&#125;
-                        </button>
-                        @if (activeWaTemplateTab === 'confirmed') {
+                        @if (activeWaTemplateTab === 'bill') {
                           <button
                             type="button"
                             class="wa-token-chip highlight-chip"
-                            (click)="insertToken('{table_number}')"
-                            title="Inserts allocated table number"
+                            (click)="insertToken('{order_number}')"
                           >
-                            + &#123;table_number&#125;
+                            + &#123;order_number&#125;
                           </button>
                           <button
                             type="button"
                             class="wa-token-chip highlight-chip"
-                            (click)="insertToken('{section}')"
-                            title="Inserts allocated dining section"
+                            (click)="insertToken('{service_type}')"
                           >
-                            + &#123;section&#125;
+                            + &#123;service_type&#125;
                           </button>
+                          <button
+                            type="button"
+                            class="wa-token-chip highlight-chip"
+                            (click)="insertToken('{items}')"
+                          >
+                            + &#123;items&#125;
+                          </button>
+                          <button
+                            type="button"
+                            class="wa-token-chip highlight-chip"
+                            (click)="insertToken('{financial_breakdown}')"
+                          >
+                            + &#123;financial_breakdown&#125;
+                          </button>
+                          <button
+                            type="button"
+                            class="wa-token-chip highlight-chip"
+                            (click)="insertToken('{total}')"
+                          >
+                            + &#123;total&#125;
+                          </button>
+                          <button
+                            type="button"
+                            class="wa-token-chip highlight-chip"
+                            (click)="insertToken('{payment_status}')"
+                          >
+                            + &#123;payment_status&#125;
+                          </button>
+                        } @else {
+                          <button
+                            type="button"
+                            class="wa-token-chip"
+                            (click)="insertToken('{time}')"
+                            title="Inserts reservation time"
+                          >
+                            + &#123;time&#125;
+                          </button>
+                          <button
+                            type="button"
+                            class="wa-token-chip"
+                            (click)="insertToken('{guests}')"
+                            title="Inserts number of guests"
+                          >
+                            + &#123;guests&#125;
+                          </button>
+                          @if (activeWaTemplateTab === 'confirmed') {
+                            <button
+                              type="button"
+                              class="wa-token-chip highlight-chip"
+                              (click)="insertToken('{table_number}')"
+                              title="Inserts allocated table number"
+                            >
+                              + &#123;table_number&#125;
+                            </button>
+                            <button
+                              type="button"
+                              class="wa-token-chip highlight-chip"
+                              (click)="insertToken('{section}')"
+                              title="Inserts allocated dining section"
+                            >
+                              + &#123;section&#125;
+                            </button>
+                          }
                         }
                       </div>
                     </div>
@@ -1635,8 +1702,10 @@ interface WhatsAppOutboxSummary {
                           (Sent immediately when customer submits request)
                         } @else if (activeWaTemplateTab === 'confirmed') {
                           (Sent when manager approves and assigns a table)
-                        } @else {
+                        } @else if (activeWaTemplateTab === 'cancelled') {
                           (Sent when manager declines or cancels request)
+                        } @else {
+                          (Sent when staff dispatches a digital bill / receipt)
                         }
                       </label>
                       <textarea
@@ -1649,6 +1718,36 @@ interface WhatsAppOutboxSummary {
                         Supports standard WhatsApp formatting: *bold*, _italics_, ~strikethrough~,
                         and emojis.
                       </span>
+                    </div>
+
+                    <!-- Send Test Message -->
+                    <div
+                      class="form-group"
+                      style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--color-border);"
+                    >
+                      <label class="form-label text-xs font-semibold" for="waTestPhoneInput">
+                        Send Test Message (uses current preview)
+                      </label>
+                      <div style="display: flex; gap: 8px; align-items: center;">
+                        <input
+                          id="waTestPhoneInput"
+                          type="tel"
+                          class="form-input"
+                          placeholder="e.g. 919876543210"
+                          [(ngModel)]="waTestPhone"
+                          [disabled]="isSendingTestWa()"
+                        />
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm"
+                          (click)="sendTestWhatsAppTemplate()"
+                          [disabled]="isSendingTestWa() || !waTestPhone.trim()"
+                          style="white-space: nowrap;"
+                        >
+                          <i class="ph ph-whatsapp-logo"></i>
+                          <span>{{ isSendingTestWa() ? 'Sending...' : 'Send Test' }}</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -8437,7 +8536,9 @@ export class SettingsComponent implements OnInit {
   tablesCount = () => this.mock.tables().length;
   customersCount = () => this.mock.customers().length;
 
-  activeWaTemplateTab: 'pending' | 'confirmed' | 'cancelled' = 'pending';
+  activeWaTemplateTab: 'pending' | 'confirmed' | 'cancelled' | 'bill' = 'pending';
+  waTestPhone = '';
+  isSendingTestWa = signal<boolean>(false);
 
   readonly defaultWhatsAppTemplates = {
     pending:
@@ -8446,6 +8547,7 @@ export class SettingsComponent implements OnInit {
       'Namaste {customer_name}! 🌟 Your reservation at {restaurant_name} is CONFIRMED!\n\n📅 Date: {date}\n⏰ Time: {time}\n👥 Guests: {guests}\n🪑 Allocated Table: Table {table_number} ({section})\n\nWe look forward to serving you! If you need to make changes, please contact us.',
     cancelled:
       'Namaste {customer_name}. We regret to inform you that your reservation request at {restaurant_name} for {date} at {time} could not be confirmed.\n\nPlease contact us directly if you would like to reserve for an alternative slot. We apologize for the inconvenience.',
+    bill: DEFAULT_WA_BILL_TEMPLATE,
   };
 
   profile = {
@@ -8496,6 +8598,9 @@ export class SettingsComponent implements OnInit {
         (typeof localStorage !== 'undefined' &&
           localStorage.getItem('hotel_crm_wa_tpl_cancelled')) ||
         'Namaste {customer_name}. We regret to inform you that your reservation request at {restaurant_name} for {date} at {time} could not be confirmed.\n\nPlease contact us directly if you would like to reserve for an alternative slot. We apologize for the inconvenience.',
+      bill:
+        (typeof localStorage !== 'undefined' && localStorage.getItem('hotel_crm_wa_tpl_bill')) ||
+        DEFAULT_WA_BILL_TEMPLATE,
     },
   };
 
@@ -8825,6 +8930,8 @@ export class SettingsComponent implements OnInit {
         typeof localStorage !== 'undefined'
           ? localStorage.getItem('hotel_crm_wa_tpl_cancelled')
           : null;
+      const localBill =
+        typeof localStorage !== 'undefined' ? localStorage.getItem('hotel_crm_wa_tpl_bill') : null;
 
       this.profile = {
         name: res.name || this.profile.name,
@@ -8883,6 +8990,7 @@ export class SettingsComponent implements OnInit {
             incomingTpls.confirmed || localConfirmed || this.defaultWhatsAppTemplates.confirmed,
           cancelled:
             incomingTpls.cancelled || localCancelled || this.defaultWhatsAppTemplates.cancelled,
+          bill: incomingTpls.bill || localBill || this.defaultWhatsAppTemplates.bill,
         },
       };
       this.savedProfileJson = JSON.stringify(this.profile);
@@ -8909,6 +9017,7 @@ export class SettingsComponent implements OnInit {
       localStorage.setItem('hotel_crm_wa_tpl_pending', this.profile.whatsappTemplates.pending);
       localStorage.setItem('hotel_crm_wa_tpl_confirmed', this.profile.whatsappTemplates.confirmed);
       localStorage.setItem('hotel_crm_wa_tpl_cancelled', this.profile.whatsappTemplates.cancelled);
+      localStorage.setItem('hotel_crm_wa_tpl_bill', this.profile.whatsappTemplates.bill);
     }
 
     const current = this.mock.restaurant();
@@ -8968,6 +9077,7 @@ export class SettingsComponent implements OnInit {
         pending: this.profile.whatsappTemplates.pending,
         confirmed: this.profile.whatsappTemplates.confirmed,
         cancelled: this.profile.whatsappTemplates.cancelled,
+        bill: this.profile.whatsappTemplates.bill,
       },
     };
 
@@ -8979,6 +9089,33 @@ export class SettingsComponent implements OnInit {
       error: () => {
         this.savedProfileJson = JSON.stringify(this.profile);
         this.toastService.success('Restaurant settings saved locally');
+      },
+    });
+  }
+
+  setCurrentTemplateAsDefault(): void {
+    this.saveSettings();
+  }
+
+  sendTestWhatsAppTemplate(): void {
+    const digits = getWhatsAppPhoneDigits(this.waTestPhone);
+    if (!digits || digits.length < 10) {
+      this.toastService.warning('Enter a valid 10+ digit WhatsApp mobile number.');
+      return;
+    }
+    this.isSendingTestWa.set(true);
+    this.whatsAppBridge.sendMessage(digits, this.getSimulatedPreviewText()).subscribe({
+      next: (res) => {
+        this.isSendingTestWa.set(false);
+        if (res.success) {
+          this.toastService.success(`Test WhatsApp message sent to +${digits}`);
+        } else {
+          this.toastService.error(res.error || 'Could not send test WhatsApp message.');
+        }
+      },
+      error: () => {
+        this.isSendingTestWa.set(false);
+        this.toastService.error('Could not reach local WhatsApp bridge.');
       },
     });
   }
@@ -9006,7 +9143,16 @@ export class SettingsComponent implements OnInit {
       .replace(/\{time\}/g, '08:00 PM')
       .replace(/\{guests\}/g, '4')
       .replace(/\{table_number\}/g, 'T4')
-      .replace(/\{section\}/g, 'Garden Terrace');
+      .replace(/\{section\}/g, 'Garden Terrace')
+      .replace(/\{order_number\}/g, 'ORD-1042')
+      .replace(/\{service_type\}/g, 'Table T4')
+      .replace(/\{items\}/g, '• Paneer Tikka x 2 = ₹500.00\n• Butter Naan x 4 = ₹200.00')
+      .replace(
+        /\{financial_breakdown\}/g,
+        '*Subtotal:* ₹700.00\n*CGST (2.5%):* ₹17.50\n*SGST (2.5%):* ₹17.50',
+      )
+      .replace(/\{total\}/g, '735.00')
+      .replace(/\{payment_status\}/g, 'PAID (UPI)');
   }
 
   testGoogleReviewLink(): void {

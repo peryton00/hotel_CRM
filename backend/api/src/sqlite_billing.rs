@@ -485,11 +485,7 @@ pub(super) async fn apply_session_terms(
     } else {
         requested.unwrap_or(0)
     };
-    let (tax, service): (f64, f64) =
-        sqlx::query_as("SELECT gst_rate,service_charge_rate FROM restaurants WHERE id=?")
-            .bind(rid)
-            .fetch_one(&mut *db)
-            .await?;
+    let (tax, _, _, service) = super::restaurant_tax_rates(db, rid).await?;
     let bill = crate::services::order_service::OrderService::calculate_bill(
         subtotal, discount, tax, service, true,
     );

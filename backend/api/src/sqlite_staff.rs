@@ -31,6 +31,10 @@ struct Session {
 }
 
 pub fn routes(pool: SqlitePool) -> Router {
+    routes_with_secret(pool, format!("{}{}", Uuid::new_v4(), Uuid::new_v4()))
+}
+
+pub fn routes_with_secret(pool: SqlitePool, secret: String) -> Router {
     Router::new()
         .route("/ws/orders", get(websocket))
         .route("/events", get(events))
@@ -53,10 +57,7 @@ pub fn routes(pool: SqlitePool) -> Router {
             post(forgot_password_reset),
         )
         .merge(crate::sqlite_sale::routes())
-        .with_state(StaffState {
-            pool,
-            secret: format!("{}{}", Uuid::new_v4(), Uuid::new_v4()),
-        })
+        .with_state(StaffState { pool, secret })
 }
 
 async fn setup_status(State(state): State<StaffState>) -> Result<Json<Value>, AppError> {

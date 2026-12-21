@@ -25,6 +25,7 @@ import { dynaura } from 'dynaura';
 import {
   getMenu,
   getRestaurantInfo,
+  subscribeRestaurantStatus,
   createReservation,
   createFeedback,
   getPublicFeedback,
@@ -148,6 +149,16 @@ export default function CustomerFrontHomeScreen() {
     }
 
     loadDatabaseData();
+  }, []);
+
+  useEffect(() => {
+    return subscribeRestaurantStatus((status) => {
+      setRestaurant((prev) =>
+        prev
+          ? { ...prev, restaurant_status: status.restaurant_status }
+          : prev,
+      );
+    });
   }, []);
 
   const [tableLookupError, setTableLookupError] = useState('');

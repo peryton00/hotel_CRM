@@ -70,6 +70,16 @@ export class WhatsAppBridgeService {
    * Fetches the current WhatsApp Gateway state and QR code
    */
   fetchStatus(): Observable<WhatsAppBridgeStatus> {
+    const token =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('sb-access-token') : '';
+    if (!token || token === 'undefined' || token === 'null') {
+      return of({
+        status: 'DISCONNECTED' as const,
+        qr: null,
+        phone: null,
+        name: null,
+      });
+    }
     return this.http
       .get<WhatsAppBridgeStatus>(`${this.bridgeUrl}/status`, this.requestOptions)
       .pipe(

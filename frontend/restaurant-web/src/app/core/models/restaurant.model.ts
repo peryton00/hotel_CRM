@@ -41,6 +41,7 @@ export interface WhatsAppTemplates {
   pending?: string;
   confirmed?: string;
   cancelled?: string;
+  bill?: string;
 }
 
 export interface Restaurant {

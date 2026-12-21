@@ -1,6 +1,26 @@
 import { Order } from '../models/order.model';
 import { normalizeToE164 } from './phone.util';
 
+export const DEFAULT_WA_BILL_TEMPLATE = `*Namaste {customer_name}!* 🙏
+Thank you for dining at *{restaurant_name}*. Here is your bill receipt:
+
+🧾 *DIGITAL TAX INVOICE*
+━━━━━━━━━━━━━━━━━━
+*Order Ref:* {order_number}
+*Service:* {service_type}
+*Date:* {date}
+
+🍽️ *ORDER SUMMARY:*
+{items}
+━━━━━━━━━━━━━━━━━━
+{financial_breakdown}
+*Net Total:* *₹{total}*
+*Payment Status:* *{payment_status}*
+━━━━━━━━━━━━━━━━━━
+
+✨ *Thank you for dining with {restaurant_name}!*
+We look forward to serving you again soon. Have a wonderful day! 😊`;
+
 export function buildWhatsAppBillMessage(
   restaurantName: string,
   ord: Order,
@@ -11,6 +31,7 @@ export function buildWhatsAppBillMessage(
     paymentStatus?: string;
     paymentMethod?: string;
   } | null,
+  customTemplate?: string,
 ): string {
   const custName =
     ord.customerName && ord.customerName.trim() && ord.customerName !== 'Walk-in Guest'
@@ -122,6 +143,31 @@ export function buildWhatsAppBillMessage(
     );
   }
 
+  const formattedDate = new Date(ord.createdAt || Date.now()).toLocaleString('en-IN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+  const orderRefLabel = `${orderRef}${isSplit ? ` (Split Bill #${split!.splitIndex}/${split!.splitTotalCount})` : ''}`;
+  const template = customTemplate?.trim();
+  if (template) {
+    const tokens: Record<string, string> = {
+      customer_name: custName,
+      restaurant_name: restaurantName || 'Our Restaurant',
+      order_number: orderRefLabel,
+      service_type: serviceType,
+      date: formattedDate,
+      items: itemsLines || '• Dining Bill',
+      financial_breakdown: financialLines.join('\n'),
+      total: formattedTotal,
+      payment_status: payStatus,
+    };
+    let rendered = template;
+    for (const [k, v] of Object.entries(tokens)) {
+      rendered = rendered.split(`{${k}}`).join(v);
+    }
+    return rendered;
+  }
+
   // Assemble clean structured WhatsApp message
   const lines = [
     `*Namaste ${custName}!* 🙏`,
@@ -129,9 +175,9 @@ export function buildWhatsAppBillMessage(
     '',
     `🧾 *DIGITAL TAX INVOICE*`,
     `━━━━━━━━━━━━━━━━━━`,
-    `*Order Ref:* ${orderRef}${isSplit ? ` (Split Bill #${split!.splitIndex}/${split!.splitTotalCount})` : ''}`,
+    `*Order Ref:* ${orderRefLabel}`,
     `*Service:* ${serviceType}`,
-    `*Date:* ${new Date(ord.createdAt || Date.now()).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}`,
+    `*Date:* ${formattedDate}`,
     '',
     `🍽️ *ORDER SUMMARY:*`,
     itemsLines || '• Dining Bill',

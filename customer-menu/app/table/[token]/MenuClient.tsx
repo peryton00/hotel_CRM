@@ -4,7 +4,7 @@ import { watchTable } from "@/lib/table-notifications";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useCart } from "@/lib/cart-context";
-import { getTable } from "@/lib/api";
+import { getTable, subscribeRestaurantStatus } from "@/lib/api";
 import { dynaura } from "dynaura";
 import type { MenuCategory, MenuItem, TableInfo } from "@/lib/types";
 import { CustomerAccountDrawer, AccountButton } from "@/components/CustomerAccountDrawer";
@@ -60,6 +60,13 @@ export default function MenuClient({
   useEffect(() => {
     prevStatusRef.current = (tableStatus || '').toUpperCase();
   }, [tableStatus]);
+
+  useEffect(() => {
+    return subscribeRestaurantStatus((status) => {
+      setIsPosOnline(status.is_pos_online);
+      setRestaurantStatus(status.restaurant_status);
+    });
+  }, []);
 
   const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement>(null);

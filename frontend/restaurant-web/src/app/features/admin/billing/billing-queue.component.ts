@@ -3037,11 +3037,11 @@ export class BillingQueueComponent {
   );
 
   get cgstRate(): number {
-    return this.dataService.restaurant()?.taxSettings?.cgstRate ?? 2.5;
+    return this.dataService.restaurant()?.taxSettings?.cgstRate ?? 0;
   }
 
   get sgstRate(): number {
-    return this.dataService.restaurant()?.taxSettings?.sgstRate ?? 2.5;
+    return this.dataService.restaurant()?.taxSettings?.sgstRate ?? 0;
   }
 
   // Settle Full Order State
@@ -3129,6 +3129,7 @@ export class BillingQueueComponent {
     if (!ord) return '';
     const split = this.whatsAppSplit();
     const restName = this.dataService.restaurant()?.name || 'GuruKripa Dhaba';
+    const billTpl = this.dataService.restaurant()?.whatsappTemplates?.bill;
     return buildWhatsAppBillMessage(
       restName,
       ord,
@@ -3141,6 +3142,7 @@ export class BillingQueueComponent {
             paymentMethod: split.paymentMethod,
           }
         : null,
+      billTpl,
     );
   });
 

@@ -2751,11 +2751,11 @@ export class OrderDetailComponent implements OnInit {
   });
 
   get cgstRate(): number {
-    return this.restaurant()?.taxSettings?.cgstRate ?? 2.5;
+    return this.restaurant()?.taxSettings?.cgstRate ?? 0;
   }
 
   get sgstRate(): number {
-    return this.restaurant()?.taxSettings?.sgstRate ?? 2.5;
+    return this.restaurant()?.taxSettings?.sgstRate ?? 0;
   }
 
   get gstRate(): number {

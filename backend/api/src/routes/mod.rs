@@ -233,6 +233,10 @@ pub fn create_router(state: AppState) -> Router {
             get(public_routes::get_public_restaurant_status),
         )
         .route(
+            "/public/restaurant-status/stream",
+            get(public_routes::stream_public_restaurant_status),
+        )
+        .route(
             "/public/orders",
             post(public_routes::create_public_order).get(public_routes::get_customer_orders),
         )

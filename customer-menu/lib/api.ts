@@ -64,6 +64,27 @@ export async function getRestaurantStatus() {
   }
 }
 
+export function subscribeRestaurantStatus(
+  onStatus: (status: { is_pos_online: boolean; restaurant_status: 'ONLINE' | 'OFFLINE' }) => void,
+): () => void {
+  if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    return () => {};
+  }
+  const source = new EventSource(`${BASE}/public/restaurant-status/stream?rid=${RID}`);
+  source.onmessage = (event) => {
+    try {
+      const parsed = JSON.parse(event.data);
+      if (typeof parsed?.is_pos_online === 'boolean') {
+        onStatus({
+          is_pos_online: parsed.is_pos_online,
+          restaurant_status: parsed.restaurant_status === 'ONLINE' ? 'ONLINE' : 'OFFLINE',
+        });
+      }
+    } catch {}
+  };
+  return () => source.close();
+}
+
 export async function placeOrder(body: {
   request_id: string;
   table_id?: string;

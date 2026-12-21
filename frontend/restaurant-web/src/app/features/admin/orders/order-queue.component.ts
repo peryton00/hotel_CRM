@@ -8973,7 +8973,12 @@ export class OrderQueueComponent {
     const ord = this.whatsAppOrder();
     if (!ord) return '';
     const restName = this.dataService.restaurant()?.name || 'GuruKripa Dhaba';
-    return buildWhatsAppBillMessage(restName, ord, null);
+    return buildWhatsAppBillMessage(
+      restName,
+      ord,
+      null,
+      this.dataService.restaurant()?.whatsappTemplates?.bill,
+    );
   });
 
   whatsAppWebUrl = computed(() => {

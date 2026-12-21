@@ -350,17 +350,9 @@ export function buildEscPosReceipt(
     const cgstAmount = tax?.cgstAmount ?? order.cgstAmount;
     const sgstAmount = tax?.sgstAmount ?? order.sgstAmount;
     const cgstRate =
-      tax?.cgstRate ??
-      (order as any)?.cgstRate ??
-      (order.subtotal > 0 && cgstAmount
-        ? Math.round((cgstAmount / order.subtotal) * 1000) / 10
-        : (restaurant?.taxSettings?.cgstRate ?? 2.5));
+      tax?.cgstRate ?? (order as any)?.cgstRate ?? restaurant?.taxSettings?.cgstRate ?? 0;
     const sgstRate =
-      tax?.sgstRate ??
-      (order as any)?.sgstRate ??
-      (order.subtotal > 0 && sgstAmount
-        ? Math.round((sgstAmount / order.subtotal) * 1000) / 10
-        : (restaurant?.taxSettings?.sgstRate ?? 2.5));
+      tax?.sgstRate ?? (order as any)?.sgstRate ?? restaurant?.taxSettings?.sgstRate ?? 0;
     if (cgstAmount) {
       b.twoColumnRow(`CGST (${cgstRate}%):`, `Rs. ${cgstAmount.toFixed(2)}`);
     }
@@ -560,17 +552,9 @@ export function renderEscPosPreviewText(
     const cgstAmount = tax?.cgstAmount ?? order.cgstAmount;
     const sgstAmount = tax?.sgstAmount ?? order.sgstAmount;
     const cgstRate =
-      tax?.cgstRate ??
-      (order as any)?.cgstRate ??
-      (order.subtotal > 0 && cgstAmount
-        ? Math.round((cgstAmount / order.subtotal) * 1000) / 10
-        : (restaurant?.taxSettings?.cgstRate ?? 2.5));
+      tax?.cgstRate ?? (order as any)?.cgstRate ?? restaurant?.taxSettings?.cgstRate ?? 0;
     const sgstRate =
-      tax?.sgstRate ??
-      (order as any)?.sgstRate ??
-      (order.subtotal > 0 && sgstAmount
-        ? Math.round((sgstAmount / order.subtotal) * 1000) / 10
-        : (restaurant?.taxSettings?.sgstRate ?? 2.5));
+      tax?.sgstRate ?? (order as any)?.sgstRate ?? restaurant?.taxSettings?.sgstRate ?? 0;
     if (cgstAmount) {
       lines.push(row(`CGST (${cgstRate}%):`, `Rs. ${cgstAmount.toFixed(2)}`));
     }

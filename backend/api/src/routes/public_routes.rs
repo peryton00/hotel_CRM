@@ -1,11 +1,13 @@
 use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
+    response::sse::{Event, KeepAlive, Sse},
     Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgPool;
+use std::convert::Infallible;
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
@@ -148,6 +150,40 @@ pub async fn get_public_restaurant_status(
         phone,
         message,
     })))
+}
+
+pub async fn stream_public_restaurant_status(
+    State(pool): State<PgPool>,
+    Query(q): Query<RestaurantIdQuery>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let rid = q.rid;
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<Event, Infallible>>();
+    tokio::spawn(async move {
+        let mut last_online: Option<bool> = None;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30 * 60);
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            let is_online =
+                crate::gateway::GatewayHeartbeatClient::is_restaurant_online(&pool, rid).await;
+            if last_online != Some(is_online) {
+                last_online = Some(is_online);
+                let payload = json!({
+                    "is_pos_online": is_online,
+                    "restaurant_status": if is_online { "ONLINE" } else { "OFFLINE" }
+                })
+                .to_string();
+                if tx.send(Ok(Event::default().data(payload))).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    Sse::new(tokio_stream::wrappers::UnboundedReceiverStream::new(rx))
+        .keep_alive(KeepAlive::default())
 }
 
 // ─── Handler 2: Get public menu ─────────────────────────────────────────────
