@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "hotel-crm",
+  "name": "menu",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
@@ -10,7 +10,7 @@
     "binding": "ASSETS",
   },
   "services": [
-    { "binding": "WORKER_SELF_REFERENCE", "service": "hotel-crm" },
+    { "binding": "WORKER_SELF_REFERENCE", "service": "menu" },
   ],
   "observability": { "enabled": true },
 }
