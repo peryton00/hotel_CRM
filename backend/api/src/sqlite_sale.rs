@@ -253,7 +253,7 @@ async fn list(
         return ok(json!(PaginatedResponse::new(orders, total, page, limit)));
     }
 
-    let (_, cgst_rate, sgst_rate, _) = restaurant_tax_rates(&mut *tx, &rid).await?;
+    let (_, cgst_rate, sgst_rate, _) = restaurant_tax_rates(&mut tx, &rid).await?;
     let placeholders = vec!["?"; orders.len()].join(",");
     let items_sql = format!(
         "SELECT *,name AS item_name FROM order_items WHERE order_id IN ({placeholders}) ORDER BY rowid"

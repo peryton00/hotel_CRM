@@ -15,9 +15,11 @@ use uuid::Uuid;
 
 const CLIENT_QUEUE_CAP: usize = 128;
 
-static WS_CLIENTS: OnceLock<Arc<Mutex<Vec<mpsc::Sender<Arc<str>>>>>> = OnceLock::new();
+type WsClientList = Arc<Mutex<Vec<mpsc::Sender<Arc<str>>>>>;
 
-fn clients() -> &'static Arc<Mutex<Vec<mpsc::Sender<Arc<str>>>>> {
+static WS_CLIENTS: OnceLock<WsClientList> = OnceLock::new();
+
+fn clients() -> &'static WsClientList {
     WS_CLIENTS.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
 }
 
