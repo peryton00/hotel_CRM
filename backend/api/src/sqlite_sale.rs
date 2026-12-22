@@ -233,8 +233,8 @@ async fn list(
         .bind(days)
         .fetch_one(&mut *tx)
         .await?;
-    let ids: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT id{filter} ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?"
+    let mut orders = sqlx::query(&format!(
+        "SELECT *{filter} ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?"
     ))
     .bind(&rid)
     .bind(status)
@@ -244,12 +244,49 @@ async fn list(
     .bind(limit)
     .bind((page - 1).saturating_mul(limit))
     .fetch_all(&mut *tx)
-    .await?;
-    let mut items = Vec::new();
-    for id in ids {
-        items.push(snapshot(&mut tx, &rid, &id).await?);
+    .await?
+    .into_iter()
+    .map(record)
+    .collect::<Result<Vec<_>, _>>()?;
+
+    if orders.is_empty() {
+        return ok(json!(PaginatedResponse::new(orders, total, page, limit)));
     }
-    ok(json!(PaginatedResponse::new(items, total, page, limit)))
+
+    let (_, cgst_rate, sgst_rate, _) = restaurant_tax_rates(&mut *tx, &rid).await?;
+    let placeholders = vec!["?"; orders.len()].join(",");
+    let items_sql = format!(
+        "SELECT *,name AS item_name FROM order_items WHERE order_id IN ({placeholders}) ORDER BY rowid"
+    );
+    let mut items_query = sqlx::query(&items_sql);
+    for order in &orders {
+        items_query = items_query.bind(order["id"].as_str().unwrap_or_default());
+    }
+    let mut items_by_order: HashMap<String, Vec<Value>> = HashMap::new();
+    for row in items_query.fetch_all(&mut *tx).await? {
+        let item = record(row)?;
+        if let Some(oid) = item["order_id"].as_str() {
+            items_by_order.entry(oid.to_string()).or_default().push(item);
+        }
+    }
+
+    let rate_sum = cgst_rate + sgst_rate;
+    for value in &mut orders {
+        let tax_paise = value["tax_paise"].as_i64().unwrap_or(0);
+        let cgst_paise = if rate_sum > 0.0 {
+            ((tax_paise as f64) * (cgst_rate / rate_sum)).round() as i64
+        } else {
+            tax_paise / 2
+        };
+        let oid = value["id"].as_str().unwrap_or_default().to_string();
+        value["cgst_rate"] = json!(cgst_rate);
+        value["sgst_rate"] = json!(sgst_rate);
+        value["cgst_paise"] = json!(cgst_paise);
+        value["sgst_paise"] = json!(tax_paise - cgst_paise);
+        value["items"] = json!(items_by_order.remove(&oid).unwrap_or_default());
+    }
+
+    ok(json!(PaginatedResponse::new(orders, total, page, limit)))
 }
 async fn create(
     State(s): State<StaffState>,

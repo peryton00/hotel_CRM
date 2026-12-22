@@ -15,14 +15,13 @@ import {
   Fire,
   ChefHat,
   ArrowRight,
-  CaretLeft,
-  CaretRight,
   Copy,
   Clock,
   CheckCircle,
+  ArrowsClockwise,
 } from '@phosphor-icons/react';
-import { clearDinerSession, dinerHeaders, phoneSignInEnabled, verifyDinerPhone } from '@/lib/diner-session';
-import { getCustomerOrders, getCustomerLoyalty, getCoupons, updateCustomerProfile } from '@/lib/api';
+import { clearDinerSession, dinerHeaders, phoneSignInEnabled } from '@/lib/diner-session';
+import { getCustomerOrders, getCustomerLoyalty, getCoupons, getCustomerSummary, updateCustomerProfile, lookupCustomerName } from '@/lib/api';
 import { CustomerPastOrder, Coupon } from '@/lib/types';
 
 const fmt = (paise: number) => `₹${(paise / 100).toFixed(2)}`;
@@ -38,7 +37,7 @@ export function AccountButton({
     <button
       type="button"
       onClick={onClick}
-      className="relative w-8 h-8 rounded-full bg-neutral-100 dark:bg-white/10 text-neutral-700 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-white/15 transition-colors cursor-pointer shrink-0"
+      className="relative w-9 h-9 rounded-full bg-neutral-100 dark:bg-white/10 text-neutral-700 dark:text-neutral-300 flex items-center justify-center hover:bg-neutral-200 dark:hover:bg-white/15 transition-colors cursor-pointer shrink-0 touch-tactile active:scale-90"
       aria-label="Open Account"
       title="My Account, My Orders & Coupons"
     >
@@ -56,6 +55,7 @@ export function AccountButton({
 interface CustomerAccountDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  inline?: boolean;
   tableToken?: string;
   tableId?: string;
   tableNumber?: string;
@@ -66,6 +66,7 @@ interface CustomerAccountDrawerProps {
 export function CustomerAccountDrawer({
   isOpen,
   onClose,
+  inline = false,
   tableId,
   onApplyCoupon,
   initialTab = 'active',
@@ -75,8 +76,6 @@ export function CustomerAccountDrawer({
   const [isEditingPhone, setIsEditingPhone] = useState(false);
   const [phoneInput, setPhoneInput] = useState('');
   const [nameInput, setNameInput] = useState('');
-  const [verificationCode, setVerificationCode] = useState('');
-  const [codeSent, setCodeSent] = useState(false);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupMessage, setLookupMessage] = useState('');
 
@@ -87,6 +86,8 @@ export function CustomerAccountDrawer({
   const [loyaltyData, setLoyaltyData] = useState<{
     loyalty_points?: number;
     visit_count: number;
+    lifetime_visits?: number;
+    next_milestone_visits?: number;
     target_visits: number;
     milestone_unlocked: boolean;
     eligible_coupon_code: string;
@@ -98,9 +99,11 @@ export function CustomerAccountDrawer({
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<CustomerPastOrder | null>(null);
 
-  // Pagination for My Orders (completed orders)
-  const [currentPage, setCurrentPage] = useState(1);
-  const ordersPerPage = 4;
+  // Lazy-loading state for My Orders (initial 5, load more on scroll)
+  const [visibleCompletedCount, setVisibleCompletedCount] = useState(5);
+  const [hasMoreOrders, setHasMoreOrders] = useState(false);
+  const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   // Active tab inside drawer: 'active' (priority), 'my-orders', 'coupons'
   const [activeTab, setActiveTab] = useState<'active' | 'my-orders' | 'coupons'>(initialTab);
@@ -143,93 +146,123 @@ export function CustomerAccountDrawer({
     }
   }, [isOpen, phone]);
 
+  const inFlightRefreshRef = useRef<string | null>(null);
   const refreshCustomerData = async (userPhone: string) => {
     const clean = userPhone.replace(/\D/g, '');
-    if (clean.length < 10) return;
+    if (clean.length < 10 || inFlightRefreshRef.current === clean) return;
+    inFlightRefreshRef.current = clean;
 
     setLoadingOrders(true);
     setLoadingCoupons(true);
+    setVisibleCompletedCount(5);
 
     try {
-      const [ordersRes, loyaltyRes, couponsRes] = await Promise.all([
-        getCustomerOrders(clean, tableId),
+      const [ordersRes, summaryRes, loyaltyRes, couponsRes] = await Promise.all([
+        getCustomerOrders(clean, tableId, { limit: 5, offset: 0 }),
+        getCustomerSummary(clean),
         getCustomerLoyalty(clean),
-        getCoupons(clean), // Only request coupons held by this customer account
+        getCoupons(clean),
       ]);
 
       if (ordersRes?.data && Array.isArray(ordersRes.data)) {
         setPastOrders(ordersRes.data);
+        setHasMoreOrders(ordersRes.data.length === 5);
       } else {
         setPastOrders([]);
+        setHasMoreOrders(false);
       }
 
-      setLoyaltyData(loyaltyRes);
-      if (loyaltyRes) {
-        if (loyaltyRes.name && !name) {
-          setName(loyaltyRes.name);
-          setNameInput(loyaltyRes.name);
-          try {
-            localStorage.setItem('customer_name', loyaltyRes.name);
-          } catch {}
-        }
+      const resolvedLoyalty = loyaltyRes || summaryRes.loyalty;
+      setLoyaltyData(resolvedLoyalty);
+      if (resolvedLoyalty?.name && !name) {
+        setName(resolvedLoyalty.name);
+        setNameInput(resolvedLoyalty.name);
+        try {
+          localStorage.setItem('customer_name', resolvedLoyalty.name);
+        } catch {}
       }
 
-      if (couponsRes?.data && Array.isArray(couponsRes.data)) {
-        setCoupons(couponsRes.data.filter((c: Coupon) => c.is_active));
-      } else {
-        setCoupons([]);
-      }
+      const rawCoupons = (couponsRes?.data && Array.isArray(couponsRes.data) && couponsRes.data.length > 0)
+        ? couponsRes.data
+        : summaryRes.coupons;
+      setCoupons(rawCoupons.filter((c: Coupon) => c.is_active));
     } catch {
       setPastOrders([]);
+      setHasMoreOrders(false);
       setCoupons([]);
     } finally {
+      inFlightRefreshRef.current = null;
       setLoadingOrders(false);
       setLoadingCoupons(false);
     }
   };
 
+  const loadMoreOrders = async () => {
+    if (loadingMoreOrders) return;
+    if (visibleCompletedCount < completedOrders.length) {
+      setVisibleCompletedCount((c) => c + 5);
+      return;
+    }
+    if (!hasMoreOrders || phone.length < 10) return;
+    setLoadingMoreOrders(true);
+    try {
+      const res = await getCustomerOrders(phone, tableId, { limit: 5, offset: pastOrders.length });
+      const incoming: CustomerPastOrder[] = Array.isArray(res?.data) ? res.data : [];
+      if (incoming.length > 0) {
+        setPastOrders((prev) => {
+          const seen = new Set(prev.map((o) => o.id || o.order?.id));
+          const merged = [...prev];
+          for (const item of incoming) {
+            const id = item.id || item.order?.id;
+            if (!id || !seen.has(id)) merged.push(item);
+          }
+          return merged;
+        });
+        setVisibleCompletedCount((c) => c + incoming.length);
+      }
+      setHasMoreOrders(incoming.length === 5);
+    } finally {
+      setLoadingMoreOrders(false);
+    }
+  };
+
   const lookupVersion = useRef(0);
   const handlePhoneInputChange = (value: string) => {
-    const number = value.replace(/\D/g, '');
+    const number = value.replace(/\D/g, '').slice(0, 10);
     const version = ++lookupVersion.current;
     setPhoneInput(number);
-    setNameInput(number === localStorage.getItem('customer_phone') ? localStorage.getItem('customer_name') || '' : '');
-    if (number.length === 10 && dinerHeaders(number).Authorization) {
-      void getCustomerLoyalty(number).then(profile => {
-        if (version === lookupVersion.current && profile?.name) setNameInput(profile.name);
-      });
-    }
-    setCodeSent(false);
-    setVerificationCode('');
+    const localName = number === localStorage.getItem('customer_phone') ? localStorage.getItem('customer_name') || '' : '';
+    setNameInput(localName);
     setLookupMessage('');
+    if (number.length === 10) {
+      setLookupLoading(true);
+      void lookupCustomerName(number)
+        .then((foundName) => {
+          if (version !== lookupVersion.current) return;
+          if (foundName) {
+            setNameInput(foundName);
+            setLookupMessage(`Welcome back, ${foundName}!`);
+          }
+        })
+        .finally(() => {
+          if (version === lookupVersion.current) setLookupLoading(false);
+        });
+    } else {
+      setLookupLoading(false);
+    }
   };
 
   const handleSaveProfile = async () => {
     const clean = phoneInput.replace(/\D/g, '');
-    let trimmedName = nameInput.trim();
+    const trimmedName = nameInput.trim();
     if (clean.length !== 10 || lookupLoading) return;
     setLookupLoading(true);
     try {
-      if (phoneSignInEnabled) {
-        if (!dinerHeaders(clean).Authorization) {
-          await verifyDinerPhone(clean, codeSent ? verificationCode : undefined);
-          if (!codeSent) {
-            setCodeSent(true);
-            setLookupMessage('Enter the code sent to your phone.');
-            return;
-          }
-        }
-        const profile = await getCustomerLoyalty(clean);
-        if (profile?.name) {
-          trimmedName = profile.name;
-          setNameInput(trimmedName);
-        } else if (trimmedName && !(await updateCustomerProfile(clean, trimmedName))) {
-          throw new Error('The restaurant could not save your profile. Please try again.');
-        }
+      if (trimmedName) {
+        await updateCustomerProfile(clean, trimmedName);
       }
-    } catch (error) {
-      setLookupMessage(error instanceof Error ? error.message : 'Verification failed.');
-      return;
+    } catch {
+      // Best-effort profile sync; local device session still proceeds
     } finally {
       setLookupLoading(false);
     }
@@ -241,17 +274,10 @@ export function CustomerAccountDrawer({
       localStorage.setItem('customer_phone', clean);
       localStorage.setItem('customer_name', trimmedName);
     } catch {}
-
-    setCodeSent(false);
-    setVerificationCode('');
-
-    refreshCustomerData(clean);
   };
 
   const handleSignOut = () => {
     clearDinerSession();
-    setCodeSent(false);
-    setVerificationCode('');
     try {
       localStorage.removeItem('customer_phone');
       localStorage.removeItem('customer_name');
@@ -354,115 +380,159 @@ export function CustomerAccountDrawer({
     return list;
   }, [loyaltyData, coupons]);
 
-  // Pagination calculations for My Orders (completed orders)
-  const totalCompletedPages = Math.max(1, Math.ceil(completedOrders.length / ordersPerPage));
-  const paginatedCompletedOrders = useMemo(() => {
-    const start = (currentPage - 1) * ordersPerPage;
-    return completedOrders.slice(start, start + ordersPerPage);
-  }, [completedOrders, currentPage]);
+  // Lazy-loaded slice for My Orders (initial 5, loads more on scroll)
+  const visibleCompletedOrders = useMemo(() => {
+    return completedOrders.slice(0, visibleCompletedCount);
+  }, [completedOrders, visibleCompletedCount]);
 
-  if (!isOpen) return null;
+  const canLoadMoreOrders = visibleCompletedCount < completedOrders.length || hasMoreOrders;
 
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end animate-fade-in"
-      onClick={onClose}
-    >
+  useEffect(() => {
+    if (activeTab !== 'my-orders' || !canLoadMoreOrders) return;
+    const node = loadMoreSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void loadMoreOrders();
+        }
+      },
+      { rootMargin: '120px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activeTab, canLoadMoreOrders, loadingMoreOrders, visibleCompletedCount, completedOrders.length, pastOrders.length, phone]);
+
+  if (!isOpen && !inline) return null;
+
+  const panel = (
       <div
-        className="w-full max-w-md bg-white dark:bg-[#16181e] h-full shadow-2xl flex flex-col text-neutral-900 dark:text-neutral-100 overflow-hidden animate-slide-left border-l border-neutral-200/80 dark:border-white/10"
+        className={
+          inline
+            ? 'w-full flex flex-col text-neutral-900 dark:text-neutral-100 animate-fade-in'
+            : 'w-full max-w-md bg-white dark:bg-[#16181e] h-full shadow-2xl flex flex-col text-neutral-900 dark:text-neutral-100 overflow-hidden animate-slide-left border-l border-neutral-200/80 dark:border-white/10'
+        }
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top App Bar Header */}
-        <header className="px-5 py-4 border-b border-neutral-100 dark:border-white/10 flex items-center justify-between bg-neutral-50/70 dark:bg-white/5 backdrop-blur-md sticky top-0 z-20">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-amber-500 to-orange-600 text-white flex items-center justify-center font-black text-sm shadow-xs">
+        <header
+          className={
+            inline
+              ? 'pb-4 flex items-center justify-between gap-3'
+              : 'px-4 sm:px-5 py-3.5 sm:py-4 border-b border-neutral-200/70 dark:border-white/10 flex items-center justify-between gap-3 bg-white/85 dark:bg-[#16181e]/85 backdrop-blur-xl sticky top-0 z-20'
+          }
+        >
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="w-10 h-10 shrink-0 rounded-2xl bg-gradient-to-br from-amber-500 via-orange-500 to-[#c21807] text-white flex items-center justify-center font-black text-sm shadow-sm ring-1 ring-black/5 dark:ring-white/10">
               {name ? name.slice(0, 2).toUpperCase() : <User size={18} weight="bold" />}
             </div>
-            <div>
-              <h2 className="font-extrabold text-sm text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
-                <span>{name || 'Guest Diner'}</span>
-                {loyaltyData && (loyaltyData.loyalty_points ?? 0)>=1000 && <button type="button" onClick={async () => {
-                  const key='points-claim:'+phone;
-                  const id=sessionStorage.getItem(key)||crypto.randomUUID();
-                  sessionStorage.setItem(key,id);
-                  try {await claimPointsCoupon(phone,id); sessionStorage.removeItem(key); await refreshCustomerData(phone);}
-                  catch(error){window.alert(error instanceof Error?error.message:'Reward unavailable');}
-                }}>Redeem 1,000 points</button>}
-                {loyaltyData && <span>{loyaltyData.loyalty_points ?? 0} loyalty points</span>}
-                {loyaltyData?.loyalty_tier && (
-                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300/60 dark:border-amber-700/60">
-                    {loyaltyData.loyalty_tier}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="font-extrabold text-base sm:text-[15px] text-neutral-900 dark:text-neutral-100 truncate">
+                  {name || 'Guest Diner'}
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 font-mono tabular-nums truncate">
+                  {phone ? `+91 ${phone}` : 'Account & Orders'}
+                </p>
+                {loyaltyData && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/40 tabular-nums">
+                    {loyaltyData.loyalty_points ?? 0} pts
                   </span>
                 )}
-              </h2>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono">
-                {phone ? `+91 ${phone}` : 'Account & Orders'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-neutral-200/60 dark:bg-white/10 hover:bg-neutral-200 dark:hover:bg-white/15 text-neutral-700 dark:text-neutral-300 flex items-center justify-center transition-colors cursor-pointer"
-            aria-label="Close Account"
-          >
-            <X size={16} weight="bold" />
-          </button>
-        </header>
-
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar">
-          {/* Profile Details / Mobile Login Form */}
-          {(!phone || isEditingPhone) ? (
-            <div className="bg-gradient-to-br from-amber-500/10 via-orange-500/5 to-transparent border border-amber-200 dark:border-amber-800/40 rounded-3xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black uppercase tracking-wide text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
-                  <Phone size={15} weight="bold" />
-                  <span>Link Your Mobile Number</span>
-                </span>
-                {phone && (
+                {loyaltyData && (loyaltyData.loyalty_points ?? 0) >= 1000 && (
                   <button
                     type="button"
-                    onClick={() => setIsEditingPhone(false)}
-                    className="text-[11px] font-bold text-neutral-500 hover:underline cursor-pointer"
+                    onClick={async () => {
+                      const key = 'points-claim:' + phone;
+                      const id = sessionStorage.getItem(key) || crypto.randomUUID();
+                      sessionStorage.setItem(key, id);
+                      try {
+                        await claimPointsCoupon(phone, id);
+                        sessionStorage.removeItem(key);
+                        await refreshCustomerData(phone);
+                      } catch (error) {
+                        window.alert(error instanceof Error ? error.message : 'Reward unavailable');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#c21807] hover:bg-[#a91c12] text-white transition-colors cursor-pointer touch-tactile"
                   >
-                    Cancel
+                    Redeem 1,000 pts
                   </button>
                 )}
               </div>
-              <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
+            </div>
+          </div>
+          {!inline && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-9 h-9 shrink-0 rounded-full bg-neutral-100 dark:bg-white/10 hover:bg-neutral-200 dark:hover:bg-white/15 text-neutral-700 dark:text-neutral-300 flex items-center justify-center transition-colors cursor-pointer touch-tactile"
+              aria-label="Close Account"
+            >
+              <X size={16} weight="bold" />
+            </button>
+          )}
+        </header>
+
+        {/* Scrollable Body */}
+        <div className={inline ? 'space-y-5' : 'flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar'}>
+          {/* Profile Details / Mobile Login Form */}
+          {(!phone || isEditingPhone) ? (
+            <div className={inline ? 'space-y-3.5' : 'bg-neutral-50/90 dark:bg-white/[0.04] border border-neutral-200/80 dark:border-white/10 rounded-3xl p-4 sm:p-5 space-y-3.5'}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 shrink-0 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center">
+                    <Phone size={15} weight="bold" />
+                  </span>
+                  <span className="text-xs font-black uppercase tracking-wide text-neutral-900 dark:text-neutral-100 truncate">
+                    {phone && phoneSignInEnabled && !dinerHeaders(phone).Authorization
+                      ? 'Verify Your Mobile Number'
+                      : phone
+                        ? 'Update Profile'
+                        : 'Link Your Mobile Number'}
+                  </span>
+                </div>
+                {phone && (
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="shrink-0 min-h-[32px] px-2.5 rounded-full text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-1 transition-colors cursor-pointer touch-tactile"
+                  >
+                    <SignOut size={13} weight="bold" />
+                    <span>Log out</span>
+                  </button>
+                )}
+              </div>
+              <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
                 {phoneSignInEnabled ? 'Verify your mobile number to view your loyalty account and coupons.' : 'Save your contact details on this device. You can view orders placed in this tab.'}
               </p>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex gap-2">
-                  <span className="bg-neutral-100 dark:bg-white/10 border border-neutral-200 dark:border-white/10 rounded-xl px-2.5 py-2 text-xs font-bold text-neutral-600 dark:text-neutral-300 flex items-center">
+                  <span className="min-h-[44px] bg-white dark:bg-white/10 border border-neutral-200 dark:border-white/10 rounded-2xl px-3 text-sm font-bold text-neutral-600 dark:text-neutral-300 flex items-center shrink-0 tabular-nums">
                     +91
                   </span>
                   <input
                     type="tel"
+                    inputMode="numeric"
                     maxLength={10}
                     value={phoneInput}
                     onChange={(e) => handlePhoneInputChange(e.target.value)}
                     placeholder="10-digit mobile number"
-                    className="flex-1 bg-white dark:bg-white/5 border border-neutral-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-neutral-900 dark:text-neutral-100 font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                    className="flex-1 min-w-0 min-h-[44px] bg-white dark:bg-white/5 border border-neutral-200 dark:border-white/10 rounded-2xl px-3.5 py-2.5 text-base sm:text-sm text-neutral-900 dark:text-neutral-100 font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c21807]/20 focus:border-[#c21807] transition-shadow"
                   />
                 </div>
 
-                {codeSent && <label className="block text-xs">SMS verification code
-                  <input inputMode="numeric" autoComplete="one-time-code" maxLength={6}
-                    value={verificationCode} onChange={e => setVerificationCode(e.target.value.replace(/\D/g, ''))}
-                    className="block w-full rounded-xl border p-2" />
-                  <button type="button" disabled={lookupLoading} onClick={() => { setCodeSent(false); setVerificationCode(''); setLookupMessage(''); }}>Request a new code</button>
-                </label>}
                 {lookupLoading && (
-                  <div className="text-[10px] text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
+                  <div className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1.5 px-1">
+                    <span className="w-3 h-3 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
                     <span>Please wait…</span>
                   </div>
                 )}
                 {lookupMessage && !lookupLoading && (
-                  <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                  <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 px-1">
                     {lookupMessage}
                   </p>
                 )}
@@ -473,28 +543,39 @@ export function CustomerAccountDrawer({
                     value={nameInput}
                     onChange={(e) => setNameInput(e.target.value)}
                     placeholder="Your Name (e.g. Rahul Sharma)"
-                    className="w-full bg-white dark:bg-white/5 border border-neutral-200 dark:border-white/10 rounded-xl px-3 py-2 text-xs text-neutral-900 dark:text-neutral-100 font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                    className="w-full min-h-[44px] bg-white dark:bg-white/5 border border-neutral-200 dark:border-white/10 rounded-2xl px-3.5 py-2.5 text-base sm:text-sm text-neutral-900 dark:text-neutral-100 font-medium focus:outline-none focus:ring-2 focus:ring-[#c21807]/20 focus:border-[#c21807] transition-shadow"
                   />
                 </div>
 
                 <button
                   type="button"
-                  disabled={lookupLoading || phoneInput.length !== 10 || (codeSent && verificationCode.length !== 6)}
+                  disabled={lookupLoading || phoneInput.length !== 10}
                   onClick={handleSaveProfile}
-                  className="w-full bg-[#c21807] hover:bg-[#a91c12] disabled:opacity-50 text-white text-xs font-extrabold py-2.5 rounded-xl transition-all cursor-pointer shadow-xs flex items-center justify-center gap-1.5"
+                  className="w-full min-h-[46px] bg-[#c21807] hover:bg-[#a91c12] disabled:opacity-50 text-white text-sm font-extrabold py-2.5 px-4 rounded-2xl transition-all cursor-pointer shadow-sm flex items-center justify-center gap-2 touch-tactile"
                 >
-                  <span>{codeSent ? 'Verify code' : phoneSignInEnabled && !dinerHeaders(phoneInput).Authorization ? 'Send verification code' : 'Save details'}</span>
-                  <ArrowRight size={14} weight="bold" />
+                  <span>Save details</span>
+                  <ArrowRight size={15} weight="bold" />
                 </button>
               </div>
             </div>
           ) : (
-            <div className="bg-neutral-50 dark:bg-white/5 border border-neutral-200/80 dark:border-white/10 rounded-3xl p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-extrabold text-neutral-900 dark:text-neutral-100">
-                    Profile Information
-                  </span>
+            <div className={inline ? 'space-y-4' : 'bg-neutral-50 dark:bg-white/5 border border-neutral-200/80 dark:border-white/10 rounded-3xl p-3.5 space-y-3'}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle size={15} weight="fill" />
+                  <span>{phoneSignInEnabled ? 'Verified Diner' : 'Saved on Device'}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => refreshCustomerData(phone)}
+                    disabled={loadingOrders || loadingCoupons}
+                    className="min-h-[34px] px-2.5 rounded-full bg-neutral-100 dark:bg-white/10 hover:bg-neutral-200 dark:hover:bg-white/15 text-neutral-700 dark:text-neutral-200 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50 touch-tactile"
+                    aria-label="Refresh account"
+                  >
+                    <ArrowsClockwise size={13} weight="bold" className={loadingOrders || loadingCoupons ? 'animate-spin' : ''} />
+                    <span>Refresh</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -502,93 +583,135 @@ export function CustomerAccountDrawer({
                       setNameInput(name);
                       setIsEditingPhone(true);
                     }}
-                    className="text-[10px] font-bold text-amber-700 dark:text-amber-400 hover:underline flex items-center gap-1 cursor-pointer"
+                    className="min-h-[34px] px-2.5 rounded-full bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors touch-tactile"
                   >
-                    <PencilSimple size={12} weight="bold" />
+                    <PencilSimple size={13} weight="bold" />
                     <span>Edit</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleSignOut}
+                    className="min-h-[34px] px-2.5 rounded-full bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors touch-tactile"
+                  >
+                    <SignOut size={13} weight="bold" />
+                    <span>Log out</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="text-[10px] font-bold text-neutral-400 hover:text-rose-500 flex items-center gap-1 cursor-pointer transition-colors"
-                >
-                  <SignOut size={12} weight="bold" />
-                  <span>Switch</span>
-                </button>
               </div>
 
-              {/* Loyalty Progress Card */}
+              {/* Loyalty Progress */}
               {loyaltyData ? (
-              <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/10 dark:from-amber-950/40 dark:to-orange-950/30 rounded-2xl p-3 border border-amber-300/60 dark:border-amber-700/40 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Sparkle size={16} weight="fill" className="text-amber-500" />
-                    <span className="text-xs font-black text-amber-900 dark:text-amber-200">
-                      7-Visit Loyalty Reward
+                <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/10 dark:from-amber-950/40 dark:to-orange-950/30 rounded-2xl p-3.5 border border-amber-300/50 dark:border-amber-700/40 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkle size={16} weight="fill" className="text-amber-500 shrink-0" />
+                      <span className="text-xs font-black text-amber-900 dark:text-amber-200 truncate">
+                        {loyaltyData.reward_title || '7-Visit Loyalty Reward'}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[11px] font-black text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/60 px-2.5 py-0.5 rounded-full tabular-nums">
+                      {loyaltyData.visit_count || 0} / {loyaltyData.target_visits || 7} Visits
                     </span>
                   </div>
-                  <span className="text-[11px] font-black text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/60 px-2 py-0.5 rounded-full tabular-nums">
-                    {loyaltyData?.visit_count || 0} / {loyaltyData?.target_visits || 7} Visits
-                  </span>
+                  <div className="w-full bg-neutral-200 dark:bg-white/10 h-1.5 rounded-full overflow-hidden">
+                    <div
+                      className="bg-gradient-to-r from-amber-500 to-orange-500 h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.min(100, Math.round(((loyaltyData.visit_count || 0) / (loyaltyData.target_visits || 7)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-amber-800/85 dark:text-amber-300/85 leading-relaxed">
+                    <span>
+                      {loyaltyData.milestone_unlocked
+                        ? 'Milestone reward unlocked!'
+                        : `${Math.max(0, (loyaltyData.target_visits || 7) - (loyaltyData.visit_count || 0))} more visits to reach ${loyaltyData.next_milestone_visits || loyaltyData.target_visits || 7} visits.`}
+                    </span>
+                    <span className="shrink-0 font-bold tabular-nums">
+                      Total: {loyaltyData.lifetime_visits ?? loyaltyData.visit_count ?? 0}
+                    </span>
+                  </div>
+                  {loyaltyData.milestone_unlocked && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const code = loyaltyData.eligible_coupon_code || 'VISIT7FREE';
+                        if (onApplyCoupon) {
+                          onApplyCoupon(code);
+                          onClose();
+                        } else {
+                          setActiveTab('coupons');
+                        }
+                      }}
+                      className="w-full min-h-[38px] mt-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors touch-tactile"
+                    >
+                      <Ticket size={14} weight="fill" />
+                      <span>Redeem Milestone Coupon ({loyaltyData.eligible_coupon_code || 'VISIT7FREE'})</span>
+                    </button>
+                  )}
                 </div>
-                <div className="w-full bg-neutral-200 dark:bg-white/10 h-1.5 rounded-full overflow-hidden">
-                  <div
-                    className="bg-gradient-to-r from-amber-500 to-orange-500 h-full rounded-full transition-all duration-500"
-                    style={{
-                      width: `${Math.min(100, Math.round(((loyaltyData?.visit_count || 0) / (loyaltyData?.target_visits || 7)) * 100))}%`,
-                    }}
-                  />
+              ) : phoneSignInEnabled ? (
+                <div className="flex items-center justify-between gap-2 py-2 text-xs text-neutral-500 dark:text-neutral-400">
+                  <span>Loyalty progress unavailable right now.</span>
+                  <button
+                    type="button"
+                    onClick={() => refreshCustomerData(phone)}
+                    className="text-xs font-bold text-[#c21807] dark:text-orange-400 hover:underline cursor-pointer shrink-0"
+                  >
+                    Retry
+                  </button>
                 </div>
-                <p className="text-[10px] text-amber-800/80 dark:text-amber-300/80">
-                  {loyaltyData?.milestone_unlocked
-                    ? '🎉 Milestone Reward Unlocked! Check My Coupons tab to apply.'
-                    : `${Math.max(0, (loyaltyData?.target_visits || 7) - (loyaltyData?.visit_count || 0))} more visits to unlock your 50% discount.`}
-                </p>
-              </div>
-              ) : <p className="text-xs">Visit count unavailable. Verify your phone or reopen your account to retry.</p>}
+              ) : null}
             </div>
           )}
 
           {/* Tab Navigation: Active Orders (Priority), My Orders, My Coupons */}
-          <div className="grid grid-cols-3 gap-1.5 p-1 bg-neutral-100 dark:bg-white/5 rounded-2xl border border-neutral-200/60 dark:border-white/5">
+          <div className="grid grid-cols-3 gap-1 p-1 bg-neutral-100/90 dark:bg-white/[0.06] rounded-2xl border border-neutral-200/60 dark:border-white/10">
             <button
               type="button"
               onClick={() => setActiveTab('active')}
-              className={`py-2 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`min-h-[40px] py-2 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 min-w-0 touch-tactile ${
                 activeTab === 'active'
-                  ? 'bg-amber-600 text-white shadow-xs'
+                  ? 'bg-white dark:bg-[#23262f] text-neutral-900 dark:text-white shadow-xs'
                   : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
               }`}
             >
-              <Fire size={13} weight="fill" className={activeOrders.length > 0 ? 'text-amber-200 animate-pulse' : ''} />
-              <span>Active {activeOrders.length > 0 ? `(${activeOrders.length})` : ''}</span>
+              <Fire
+                size={14}
+                weight="fill"
+                className={
+                  activeTab === 'active'
+                    ? `shrink-0 text-amber-500 ${activeOrders.length > 0 ? 'animate-pulse' : ''}`
+                    : 'shrink-0 opacity-75'
+                }
+              />
+              <span className="truncate tabular-nums">Active{activeOrders.length > 0 ? ` (${activeOrders.length})` : ''}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('my-orders')}
-              className={`py-2 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`min-h-[40px] py-2 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 min-w-0 touch-tactile ${
                 activeTab === 'my-orders'
-                  ? 'bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 shadow-xs'
+                  ? 'bg-white dark:bg-[#23262f] text-neutral-900 dark:text-white shadow-xs'
                   : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
               }`}
             >
-              <Receipt size={13} weight="fill" />
-              <span>My Orders {completedOrders.length > 0 ? `(${completedOrders.length})` : ''}</span>
+              <Receipt size={14} weight="fill" className={activeTab === 'my-orders' ? 'shrink-0 text-[#c21807] dark:text-orange-400' : 'shrink-0 opacity-75'} />
+              <span className="truncate tabular-nums">My Orders{completedOrders.length > 0 ? ` (${completedOrders.length})` : ''}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('coupons')}
-              className={`py-2 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`min-h-[40px] py-2 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 min-w-0 touch-tactile ${
                 activeTab === 'coupons'
-                  ? 'bg-emerald-600 text-white shadow-xs'
+                  ? 'bg-white dark:bg-[#23262f] text-neutral-900 dark:text-white shadow-xs'
                   : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
               }`}
             >
-              <Ticket size={13} weight="fill" />
-              <span>Coupons {customerHeldCoupons.length > 0 ? `(${customerHeldCoupons.length})` : ''}</span>
+              <Ticket size={14} weight="fill" className={activeTab === 'coupons' ? 'shrink-0 text-emerald-600 dark:text-emerald-400' : 'shrink-0 opacity-75'} />
+              <span className="truncate tabular-nums">Coupons{customerHeldCoupons.length > 0 ? ` (${customerHeldCoupons.length})` : ''}</span>
             </button>
           </div>
 
@@ -670,26 +793,37 @@ export function CustomerAccountDrawer({
                   })}
                 </div>
               ) : (
-                <div className="bg-neutral-50 dark:bg-white/5 rounded-3xl p-6 text-center border border-neutral-200/60 dark:border-white/5 space-y-2">
-                  <div className="w-10 h-10 rounded-full bg-amber-100 dark:bg-white/10 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
-                    <ChefHat size={20} weight="bold" />
+                <div className={inline ? 'py-8 px-4 text-center space-y-2.5' : 'bg-neutral-50/70 dark:bg-white/[0.03] rounded-3xl p-6 sm:p-7 text-center border border-dashed border-neutral-200 dark:border-white/10 space-y-2.5'}>
+                  <div className="w-12 h-12 rounded-2xl bg-amber-100/90 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+                    <ChefHat size={22} weight="bold" />
                   </div>
-                  <p className="text-xs font-extrabold text-neutral-800 dark:text-neutral-200">
-                    No Active Kitchen Orders
-                  </p>
-                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 max-w-xs mx-auto">
-                    Orders currently cooking or being served will show live here in top priority.
-                  </p>
-                  {completedOrders.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-sm font-extrabold text-neutral-900 dark:text-neutral-100">
+                      No Active Kitchen Orders
+                    </p>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-xs mx-auto leading-relaxed">
+                      Orders currently cooking or being served will show live here in top priority.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setActiveTab('my-orders')}
-                      className="mt-2 text-xs font-bold text-[#c21807] dark:text-orange-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      onClick={onClose}
+                      className="min-h-[40px] px-4 py-2 rounded-2xl bg-[#c21807] hover:bg-[#a91c12] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs touch-tactile"
                     >
-                      <span>View your {completedOrders.length} completed orders in My Orders</span>
-                      <ArrowRight size={13} weight="bold" />
+                      <span>Make an Order</span>
+                      <ArrowRight size={14} weight="bold" />
                     </button>
-                  )}
+                    {completedOrders.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('my-orders')}
+                        className="min-h-[40px] px-3.5 py-2 rounded-2xl bg-[#c21807]/5 dark:bg-orange-400/10 text-xs font-bold text-[#c21807] dark:text-orange-400 hover:underline inline-flex items-center gap-1.5 cursor-pointer touch-tactile"
+                      >
+                        <span>View past orders</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </section>
@@ -704,8 +838,8 @@ export function CustomerAccountDrawer({
                   <span>My Orders ({completedOrders.length})</span>
                 </div>
                 {completedOrders.length > 0 && (
-                  <span className="text-[10px] text-neutral-400 font-mono">
-                    Page {currentPage} of {totalCompletedPages}
+                  <span className="text-[10px] text-neutral-400 font-mono tabular-nums">
+                    Showing {visibleCompletedOrders.length}{hasMoreOrders ? '+' : ` of ${completedOrders.length}`}
                   </span>
                 )}
               </div>
@@ -717,7 +851,7 @@ export function CustomerAccountDrawer({
                 </div>
               ) : completedOrders.length > 0 ? (
                 <div className="space-y-3">
-                  {paginatedCompletedOrders.map((po, idx) => {
+                  {visibleCompletedOrders.map((po, idx) => {
                     const orderId = po.id || po.order?.id || idx;
                     const orderNum = po.order_number || po.order?.order_number || 'ORD';
                     const orderTotal = po.total_amount_paise ?? po.order?.total_amount_paise ?? 0;
@@ -783,31 +917,23 @@ export function CustomerAccountDrawer({
                     );
                   })}
 
-                  {/* Clean Pagination Controls */}
-                  {totalCompletedPages > 1 && (
-                    <div className="pt-2 flex items-center justify-between text-xs">
+                  {/* Scroll Sentinel for Lazy Loading More Orders */}
+                  {canLoadMoreOrders && (
+                    <div ref={loadMoreSentinelRef} className="pt-2 flex items-center justify-center">
                       <button
                         type="button"
-                        disabled={currentPage <= 1}
-                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                        className="px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-white/5 text-neutral-700 dark:text-neutral-300 font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-neutral-50 dark:hover:bg-white/10 transition-colors flex items-center gap-1 cursor-pointer"
+                        disabled={loadingMoreOrders}
+                        onClick={() => void loadMoreOrders()}
+                        className="min-h-[38px] px-4 py-2 rounded-full border border-neutral-200 dark:border-white/10 bg-white dark:bg-white/5 text-neutral-700 dark:text-neutral-300 text-xs font-bold hover:bg-neutral-50 dark:hover:bg-white/10 transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50 touch-tactile"
                       >
-                        <CaretLeft size={14} weight="bold" />
-                        <span>Prev</span>
-                      </button>
-
-                      <span className="text-[11px] font-bold text-neutral-500 dark:text-neutral-400">
-                        {currentPage} / {totalCompletedPages}
-                      </span>
-
-                      <button
-                        type="button"
-                        disabled={currentPage >= totalCompletedPages}
-                        onClick={() => setCurrentPage((p) => Math.min(totalCompletedPages, p + 1))}
-                        className="px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-white/5 text-neutral-700 dark:text-neutral-300 font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-neutral-50 dark:hover:bg-white/10 transition-colors flex items-center gap-1 cursor-pointer"
-                      >
-                        <span>Next</span>
-                        <CaretRight size={14} weight="bold" />
+                        {loadingMoreOrders ? (
+                          <>
+                            <span className="w-3 h-3 border-2 border-neutral-400 border-t-transparent rounded-full animate-spin" />
+                            <span>Loading older orders...</span>
+                          </>
+                        ) : (
+                          <span>Load older orders</span>
+                        )}
                       </button>
                     </div>
                   )}
@@ -1029,6 +1155,18 @@ export function CustomerAccountDrawer({
           </div>
         )}
       </div>
+  );
+
+  if (inline) {
+    return panel;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end animate-fade-in"
+      onClick={onClose}
+    >
+      {panel}
     </div>
   );
 }

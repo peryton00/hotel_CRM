@@ -569,6 +569,76 @@ impl OrderRepository {
         }
     }
 
+    pub async fn get_orders_by_ids(
+        pool: &PgPool,
+        restaurant_id: Uuid,
+        order_ids: &[Uuid],
+    ) -> Result<Vec<OrderWithItems>, AppError> {
+        if order_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let orders = sqlx::query_as::<_, Order>(
+            r#"
+            SELECT id, restaurant_id,
+                   'ORD-' || UPPER(SUBSTRING(id::text, 1, 8)) AS order_number,
+                   order_type, pickup_reference, status, payment_status, payment_method,
+                   table_id, customer_id, customer_name, customer_phone_e164, subtotal_paise, discount_paise, applied_coupon_code, tax_paise,
+                   COALESCE(cgst_rate, CASE WHEN subtotal_paise > 0 AND tax_paise > 0 THEN ROUND((tax_paise::numeric / subtotal_paise::numeric * 50.0), 2) ELSE 2.5 END)::float8 AS cgst_rate,
+                   COALESCE(sgst_rate, CASE WHEN subtotal_paise > 0 AND tax_paise > 0 THEN ROUND((tax_paise::numeric / subtotal_paise::numeric * 50.0), 2) ELSE 2.5 END)::float8 AS sgst_rate,
+                   service_charge_paise, round_off_paise, total_amount_paise, notes,
+                   server_staff_id,
+                   CASE 
+                       WHEN seating_session_id::text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' 
+                       THEN seating_session_id::uuid 
+                       ELSE NULL 
+                   END AS seating_session_id,
+                   created_at, updated_at, settled_at, cancelled_at,
+                   COALESCE(is_split, FALSE) AS is_split,
+                   COALESCE(split_count, 1) AS split_count,
+                   legacy_unknown_timestamp
+            FROM orders
+            WHERE restaurant_id = $1 AND id = ANY($2)
+            "#,
+        )
+        .bind(restaurant_id)
+        .bind(order_ids)
+        .fetch_all(pool)
+        .await?;
+
+        let all_items = sqlx::query_as::<_, OrderItem>(
+            r#"
+            SELECT id, order_id, menu_item_id, name AS item_name, quantity, unit_price_paise,
+                   subtotal_paise, tax_paise, discount_paise, total_paise, notes, status, created_at
+            FROM order_items
+            WHERE order_id = ANY($1)
+            ORDER BY created_at ASC
+            "#,
+        )
+        .bind(order_ids)
+        .fetch_all(pool)
+        .await?;
+
+        let mut items_by_order: std::collections::HashMap<Uuid, Vec<OrderItem>> =
+            std::collections::HashMap::new();
+        for item in all_items {
+            items_by_order.entry(item.order_id).or_default().push(item);
+        }
+
+        let mut orders_by_id: std::collections::HashMap<Uuid, OrderWithItems> = orders
+            .into_iter()
+            .map(|order| {
+                let items = items_by_order.remove(&order.id).unwrap_or_default();
+                (order.id, OrderWithItems { order, items })
+            })
+            .collect();
+
+        Ok(order_ids
+            .iter()
+            .filter_map(|id| orders_by_id.remove(id))
+            .collect())
+    }
+
     pub async fn list_orders_by_customer_phone(
         pool: &PgPool,
         restaurant_id: Uuid,

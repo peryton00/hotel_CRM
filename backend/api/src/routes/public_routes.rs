@@ -152,38 +152,77 @@ pub async fn get_public_restaurant_status(
     })))
 }
 
+static STATUS_MONITORS: OnceLock<Mutex<HashMap<Uuid, tokio::sync::watch::Sender<Option<bool>>>>> =
+    OnceLock::new();
+
+fn status_monitors(
+) -> &'static Mutex<HashMap<Uuid, tokio::sync::watch::Sender<Option<bool>>>> {
+    STATUS_MONITORS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 pub async fn stream_public_restaurant_status(
     State(pool): State<PgPool>,
     Query(q): Query<RestaurantIdQuery>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    use tokio_stream::StreamExt as _;
+
     let rid = q.rid;
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<Event, Infallible>>();
-    tokio::spawn(async move {
-        let mut last_online: Option<bool> = None;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30 * 60);
-        let mut interval = tokio::time::interval(Duration::from_secs(5));
-        loop {
-            interval.tick().await;
-            if tokio::time::Instant::now() >= deadline {
-                break;
+    let rx = {
+        let mut monitors = status_monitors().lock().unwrap();
+        if let Some(tx) = monitors.get(&rid) {
+            tx.subscribe()
+        } else {
+            if monitors.len() >= 1024 {
+                monitors.retain(|_, tx| tx.receiver_count() > 0);
             }
-            let is_online =
-                crate::gateway::GatewayHeartbeatClient::is_restaurant_online(&pool, rid).await;
-            if last_online != Some(is_online) {
-                last_online = Some(is_online);
+            let (tx, rx) = tokio::sync::watch::channel(None);
+            monitors.insert(rid, tx.clone());
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(5));
+                loop {
+                    tokio::select! {
+                        _ = interval.tick() => {
+                            let is_online =
+                                crate::gateway::GatewayHeartbeatClient::is_restaurant_online(&pool, rid).await;
+                            tx.send_if_modified(|cur| {
+                                if *cur == Some(is_online) {
+                                    false
+                                } else {
+                                    *cur = Some(is_online);
+                                    true
+                                }
+                            });
+                        }
+                        _ = tx.closed() => {
+                            let mut monitors = status_monitors().lock().unwrap();
+                            if tx.receiver_count() == 0 {
+                                monitors.remove(&rid);
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+            rx
+        }
+    };
+
+    let stream = futures_util::StreamExt::take_until(
+        tokio_stream::wrappers::WatchStream::new(rx).filter_map(|opt| {
+            opt.map(|is_online| {
                 let payload = json!({
                     "is_pos_online": is_online,
                     "restaurant_status": if is_online { "ONLINE" } else { "OFFLINE" }
                 })
                 .to_string();
-                if tx.send(Ok(Event::default().data(payload))).is_err() {
-                    break;
-                }
-            }
-        }
-    });
-    Sse::new(tokio_stream::wrappers::UnboundedReceiverStream::new(rx))
-        .keep_alive(KeepAlive::default())
+                Ok(Event::default().data(payload))
+            })
+        }),
+        tokio::time::sleep(Duration::from_secs(30 * 60)),
+    );
+
+    Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
 // ─── Handler 2: Get public menu ─────────────────────────────────────────────
@@ -517,6 +556,8 @@ pub struct CustomerOrdersQuery {
     pub rid: Uuid,
     pub phone: Option<String>,
     pub table_id: Option<Uuid>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 pub async fn get_customer_orders(
@@ -533,14 +574,108 @@ pub async fn get_customer_orders(
         .take(50)
         .filter_map(|value| Uuid::parse_str(value).ok())
         .collect();
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT o.id FROM orders o JOIN guest_order_receipts r ON r.order_id=o.id WHERE r.request_id=ANY($1) AND o.restaurant_id=$2 AND ($3::uuid IS NULL OR o.table_id=$3) ORDER BY o.created_at DESC")
-        .bind(keys).bind(q.rid).bind(q.table_id).fetch_all(&pool).await?;
-    for id in ids {
-        if let Some(mut order) = OrderRepository::get_order(&pool, q.rid, id).await? {
-            order.order.customer_phone_e164 =
-                order.order.customer_phone_e164.as_deref().map(mask_phone);
-            orders.push(order);
+    let clean_phone: Option<String> = q
+        .phone
+        .as_deref()
+        .map(|p| p.chars().filter(|c| c.is_ascii_digit()).collect::<String>())
+        .filter(|p| p.len() >= 10)
+        .map(|p| p[p.len() - 10..].to_string());
+
+    if keys.is_empty() && clean_phone.is_none() {
+        return Ok(Json(ApiResponse::success(orders)));
+    }
+
+    let limit = q.limit.unwrap_or(50).clamp(1, 50);
+    let offset = q.offset.unwrap_or(0).max(0);
+
+    let ids: Vec<Uuid> = match (keys.is_empty(), clean_phone) {
+        (true, Some(phone)) => {
+            let e164 = format!("+91{phone}");
+            sqlx::query_scalar(
+                r#"
+                SELECT id FROM orders
+                WHERE restaurant_id = $1
+                  AND ($2::uuid IS NULL OR table_id = $2)
+                  AND (
+                    customer_phone = $3
+                    OR customer_phone_e164 = $3
+                    OR customer_phone = $4
+                    OR customer_phone_e164 = $4
+                    OR RIGHT(COALESCE(NULLIF(customer_phone_e164, ''), customer_phone), 10) = $3
+                  )
+                ORDER BY created_at DESC
+                LIMIT $5 OFFSET $6
+                "#,
+            )
+            .bind(q.rid)
+            .bind(q.table_id)
+            .bind(&phone)
+            .bind(&e164)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&pool)
+            .await?
         }
+        (false, None) => {
+            sqlx::query_scalar(
+                r#"
+                SELECT o.id FROM orders o
+                JOIN guest_order_receipts r ON r.order_id = o.id
+                WHERE r.request_id = ANY($1)
+                  AND o.restaurant_id = $2
+                  AND ($3::uuid IS NULL OR o.table_id = $3)
+                ORDER BY o.created_at DESC
+                LIMIT $4 OFFSET $5
+                "#,
+            )
+            .bind(keys)
+            .bind(q.rid)
+            .bind(q.table_id)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&pool)
+            .await?
+        }
+        (false, Some(phone)) => {
+            let e164 = format!("+91{phone}");
+            sqlx::query_scalar(
+                r#"
+                SELECT id FROM (
+                    SELECT o.id, o.created_at FROM orders o
+                    JOIN guest_order_receipts r ON r.order_id = o.id
+                    WHERE r.request_id = ANY($1) AND o.restaurant_id = $2 AND ($3::uuid IS NULL OR o.table_id = $3)
+                    UNION
+                    SELECT o.id, o.created_at FROM orders o
+                    WHERE o.restaurant_id = $2 AND ($3::uuid IS NULL OR o.table_id = $3)
+                      AND (
+                        o.customer_phone = $4 OR o.customer_phone_e164 = $4
+                        OR o.customer_phone = $5 OR o.customer_phone_e164 = $5
+                        OR RIGHT(COALESCE(NULLIF(o.customer_phone_e164, ''), o.customer_phone), 10) = $4
+                      )
+                ) sub
+                ORDER BY sub.created_at DESC
+                LIMIT $6 OFFSET $7
+                "#,
+            )
+            .bind(keys)
+            .bind(q.rid)
+            .bind(q.table_id)
+            .bind(&phone)
+            .bind(&e164)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&pool)
+            .await?
+        }
+        (true, None) => Vec::new(),
+    };
+
+    let fetched = OrderRepository::get_orders_by_ids(&pool, q.rid, &ids).await?;
+
+    for mut order in fetched {
+        order.order.customer_phone_e164 =
+            order.order.customer_phone_e164.as_deref().map(mask_phone);
+        orders.push(order);
     }
     Ok(Json(ApiResponse::success(orders)))
 }
@@ -811,25 +946,12 @@ fn require_verified_phone(
     Ok(())
 }
 
-pub async fn get_public_coupons(
-    user: crate::auth::AuthenticatedUser,
-    State(pool): State<PgPool>,
-    Query(q): Query<PublicCouponsQuery>,
-) -> Result<Json<ApiResponse<Vec<crate::models::coupon::Coupon>>>, AppError> {
-    require_verified_phone(&user, q.phone.as_deref().unwrap_or(""))?;
-    let clean_phone = q
-        .phone
-        .as_deref()
-        .map(|p| p.chars().filter(|c| c.is_ascii_digit()).collect::<String>())
-        .filter(|p| p.len() >= 10);
-
-    let Some(phone_num) = clean_phone else {
-        // Without a valid linked customer phone, return no coupons (only customer-held coupons are shown)
-        return Ok(Json(ApiResponse::success(vec![])));
-    };
-
-    // Query coupons specifically assigned to this customer via coupon_assignments
-    let coupons = sqlx::query_as::<_, crate::models::coupon::Coupon>(
+async fn load_customer_coupons(
+    pool: &PgPool,
+    rid: Uuid,
+    phone_num: &str,
+) -> Vec<crate::models::coupon::Coupon> {
+    sqlx::query_as::<_, crate::models::coupon::Coupon>(
         r#"
         SELECT c.id, c.restaurant_id, c.code, c.description,
                c.discount_type::text AS discount_type,
@@ -850,12 +972,31 @@ pub async fn get_public_coupons(
         ORDER BY c.created_at DESC
         "#,
     )
-    .bind(q.rid)
-    .bind(&phone_num)
-    .fetch_all(&pool)
+    .bind(rid)
+    .bind(phone_num)
+    .fetch_all(pool)
     .await
-    .unwrap_or_default();
+    .unwrap_or_default()
+}
 
+pub async fn get_public_coupons(
+    user: crate::auth::AuthenticatedUser,
+    State(pool): State<PgPool>,
+    Query(q): Query<PublicCouponsQuery>,
+) -> Result<Json<ApiResponse<Vec<crate::models::coupon::Coupon>>>, AppError> {
+    require_verified_phone(&user, q.phone.as_deref().unwrap_or(""))?;
+    let clean_phone = q
+        .phone
+        .as_deref()
+        .map(|p| p.chars().filter(|c| c.is_ascii_digit()).collect::<String>())
+        .filter(|p| p.len() >= 10);
+
+    let Some(phone_num) = clean_phone else {
+        // Without a valid linked customer phone, return no coupons (only customer-held coupons are shown)
+        return Ok(Json(ApiResponse::success(vec![])));
+    };
+
+    let coupons = load_customer_coupons(&pool, q.rid, &phone_num).await;
     Ok(Json(ApiResponse::success(coupons)))
 }
 
@@ -979,6 +1120,8 @@ pub struct PublicCustomerLoyaltyResponse {
     pub phone: String,
     pub name: Option<String>,
     pub visit_count: i32,
+    pub lifetime_visits: i32,
+    pub next_milestone_visits: i32,
     pub loyalty_tier: String,
     pub target_visits: i32,
     pub milestone_unlocked: bool,
@@ -1013,6 +1156,67 @@ pub async fn get_public_loyalty_config(
     })))
 }
 
+pub async fn get_public_customer_name(
+    State(pool): State<PgPool>,
+    Query(q): Query<CustomerLoyaltyQuery>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
+    let clean_phone: String = q.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    if clean_phone.len() < 10 {
+        return Ok(Json(ApiResponse::success(
+            serde_json::json!({ "name": null }),
+        )));
+    }
+    let last10 = &clean_phone[clean_phone.len() - 10..];
+    let e164 = format!("+91{last10}");
+
+    let mut name: Option<String> = sqlx::query_scalar(
+        r#"
+        SELECT NULLIF(TRIM(name), '')
+        FROM customers
+        WHERE restaurant_id = $1
+          AND (phone = $2 OR phone_e164 = $2 OR phone = $3 OR phone_e164 = $3 OR RIGHT(phone, 10) = $2)
+          AND name IS NOT NULL AND TRIM(name) != ''
+        ORDER BY updated_at DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(q.rid)
+    .bind(last10)
+    .bind(&e164)
+    .fetch_optional(&pool)
+    .await?
+    .flatten();
+
+    if name.is_none() {
+        name = sqlx::query_scalar(
+            r#"
+            SELECT NULLIF(TRIM(customer_name), '')
+            FROM orders
+            WHERE restaurant_id = $1
+              AND RIGHT(COALESCE(NULLIF(customer_phone_e164, ''), customer_phone), 10) = $2
+              AND customer_name IS NOT NULL AND TRIM(customer_name) != ''
+            ORDER BY created_at DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(q.rid)
+        .bind(last10)
+        .fetch_optional(&pool)
+        .await?
+        .flatten();
+    }
+
+    Ok(Json(ApiResponse::success(
+        serde_json::json!({ "name": name }),
+    )))
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublicCustomerSummaryResponse {
+    pub loyalty: PublicCustomerLoyaltyResponse,
+    pub coupons: Vec<crate::models::coupon::Coupon>,
+}
+
 pub async fn get_public_customer_loyalty(
     user: crate::auth::AuthenticatedUser,
     State(pool): State<PgPool>,
@@ -1020,7 +1224,31 @@ pub async fn get_public_customer_loyalty(
 ) -> Result<Json<ApiResponse<PublicCustomerLoyaltyResponse>>, AppError> {
     require_verified_phone(&user, &q.phone)?;
     let clean_phone: String = q.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let loyalty = load_customer_loyalty_data(&pool, q.rid, &clean_phone).await?;
+    Ok(Json(ApiResponse::success(loyalty)))
+}
 
+pub async fn get_public_customer_summary(
+    State(pool): State<PgPool>,
+    Query(q): Query<CustomerLoyaltyQuery>,
+) -> Result<Json<ApiResponse<PublicCustomerSummaryResponse>>, AppError> {
+    let clean_phone: String = q.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    if clean_phone.len() < 10 {
+        return Err(AppError::BadRequest("Valid 10-digit phone required".into()));
+    }
+    let loyalty = load_customer_loyalty_data(&pool, q.rid, &clean_phone).await?;
+    let coupons = load_customer_coupons(&pool, q.rid, &clean_phone).await;
+    Ok(Json(ApiResponse::success(PublicCustomerSummaryResponse {
+        loyalty,
+        coupons,
+    })))
+}
+
+async fn load_customer_loyalty_data(
+    pool: &PgPool,
+    rid: Uuid,
+    clean_phone: &str,
+) -> Result<PublicCustomerLoyaltyResponse, AppError> {
     #[derive(sqlx::FromRow)]
     struct CustomerLoyaltyRow {
         name: Option<String>,
@@ -1047,16 +1275,16 @@ pub async fn get_public_customer_loyalty(
         LIMIT 1
         "#,
     )
-    .bind(q.rid)
-    .bind(&clean_phone)
+    .bind(rid)
+    .bind(clean_phone)
     .bind(format!("+91{}", clean_phone.trim_start_matches("91")))
-    .fetch_optional(&pool)
+    .fetch_optional(pool)
     .await?;
 
     let policy: serde_json::Value =
         sqlx::query_scalar("SELECT config FROM reward_policy WHERE restaurant_id=$1")
-            .bind(q.rid)
-            .fetch_optional(&pool)
+            .bind(rid)
+            .fetch_optional(pool)
             .await?
             .unwrap_or_default();
     let target_visits = policy["targetVisits"].as_i64().unwrap_or(7).clamp(1, 1000) as i32;
@@ -1087,9 +1315,9 @@ pub async fn get_public_customer_loyalty(
             LIMIT 1
             "#,
         )
-        .bind(q.rid)
-        .bind(&clean_phone)
-        .fetch_optional(&pool)
+        .bind(rid)
+        .bind(clean_phone)
+        .fetch_optional(pool)
         .await
         {
             name = Some(order_name);
@@ -1097,11 +1325,11 @@ pub async fn get_public_customer_loyalty(
     }
 
     let recorded: i32 = sqlx::query_scalar(
-        "SELECT count(DISTINCT coalesce(seating_session_id::text,id::text))::int FROM orders WHERE restaurant_id=$1 AND right(coalesce(nullif(customer_phone_e164,''),customer_phone),10)=right($2,10)"
-    ).bind(q.rid).bind(&clean_phone).fetch_one(&pool).await?;
+        "SELECT count(DISTINCT coalesce(seating_session_id::text,id::text))::int FROM orders WHERE restaurant_id=$1 AND right(coalesce(nullif(customer_phone_e164,''),customer_phone),10)=right($2,10) AND upper(coalesce(status::text,''))!='CANCELLED' AND (upper(coalesce(payment_status::text,''))='COMPLETED' OR upper(coalesce(status::text,''))='COMPLETED')"
+    ).bind(rid).bind(clean_phone).fetch_one(pool).await?;
     visits = visits.max(recorded);
 
-    let loyalty_points: i64 = sqlx::query_scalar("SELECT (COALESCE(SUM(p.amount_paise),0)::bigint - (SELECT coalesce(sum(r.refund_amount_paise),0)::bigint FROM refunds r JOIN orders x ON x.id=r.order_id WHERE x.restaurant_id=$1 AND right(x.customer_phone_e164,10)=right($2,10) AND lower(r.status::text)='completed'))/1000 FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.restaurant_id=$1 AND right(o.customer_phone_e164,10)=right($2,10) AND lower(p.status::text)='completed'").bind(q.rid).bind(&clean_phone).fetch_one(&pool).await?;
+    let loyalty_points: i64 = sqlx::query_scalar("SELECT (COALESCE(SUM(p.amount_paise),0)::bigint - (SELECT coalesce(sum(r.refund_amount_paise),0)::bigint FROM refunds r JOIN orders x ON x.id=r.order_id WHERE x.restaurant_id=$1 AND right(x.customer_phone_e164,10)=right($2,10) AND lower(r.status::text)='completed'))/1000 FROM payments p JOIN orders o ON o.id=p.order_id WHERE o.restaurant_id=$1 AND right(o.customer_phone_e164,10)=right($2,10) AND lower(p.status::text)='completed'").bind(rid).bind(clean_phone).fetch_one(pool).await?;
     let tier = policy["tierVisits"]
         .as_object()
         .and_then(|tiers| {
@@ -1113,26 +1341,54 @@ pub async fn get_public_customer_loyalty(
                 .map(|(_, name)| name.clone())
         })
         .unwrap_or(tier);
-    let milestone_unlocked = false; // Earned coupons are read from the wallet.
-    let redeemed:i64=sqlx::query_scalar("SELECT count(*) FROM points_rewards r JOIN customers c ON c.id=r.customer_id WHERE r.restaurant_id=$1 AND right(c.phone,10)=right($2,10)").bind(q.rid).bind(&clean_phone).fetch_one(&pool).await?;
+    let eligible_coupon_code = policy["couponCode"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("VISIT7FREE")
+        .to_string();
+    let milestones_redeemed: i32 = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(ca.redemptions_used), 0)::int
+        FROM coupon_assignments ca
+        JOIN coupons c ON c.id = ca.coupon_id
+        JOIN customers cust ON cust.id = ca.customer_id
+        WHERE ca.restaurant_id = $1
+          AND RIGHT(COALESCE(NULLIF(cust.phone_e164, ''), cust.phone), 10) = RIGHT($2, 10)
+          AND UPPER(c.code) = UPPER($3)
+        "#,
+    )
+    .bind(rid)
+    .bind(clean_phone)
+    .bind(&eligible_coupon_code)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+    let redeemed:i64=sqlx::query_scalar("SELECT count(*) FROM points_rewards r JOIN customers c ON c.id=r.customer_id WHERE r.restaurant_id=$1 AND right(c.phone,10)=right($2,10)").bind(rid).bind(clean_phone).fetch_one(pool).await?;
     let loyalty_points = (loyalty_points - redeemed * 1000).max(0);
 
-    Ok(Json(ApiResponse::success(PublicCustomerLoyaltyResponse {
+    let cycle_visits = (visits - milestones_redeemed * target_visits).max(0);
+    let next_milestone_visits = (milestones_redeemed + 1) * target_visits;
+    let milestone_unlocked = cycle_visits >= target_visits;
+
+    Ok(PublicCustomerLoyaltyResponse {
         loyalty_points,
-        phone: mask_phone(&clean_phone),
+        phone: mask_phone(clean_phone),
         name,
-        visit_count: visits % target_visits,
+        visit_count: cycle_visits,
+        lifetime_visits: visits,
+        next_milestone_visits,
         loyalty_tier: tier,
         target_visits,
         milestone_unlocked,
-        eligible_coupon_code: "VISIT7FREE".to_string(),
+        eligible_coupon_code,
         reward_title: "7th Visit Celebration Reward".to_string(),
         reward_description:
             "Enjoy 50% OFF your bill (up to ₹500) as a special thank-you on your 7th dining visit."
                 .to_string(),
         discount_percent: Some(50.0),
         max_discount_paise: Some(50000),
-    })))
+    })
 }
 
 // ─── Handler 11: Public Customer Profile Update ──────────────────────────────

@@ -4,6 +4,8 @@
   "private": true,
   "description": "Premium Restaurant CRM and Digital Ordering Platform",
   "scripts": {
+    "perf:p0": "node scripts/performance/run.mjs",
+    "perf:p0:quick": "node scripts/performance/run.mjs --quick",
     "start": "npm --prefix frontend/restaurant-web start",
     "start:admin": "npm --prefix frontend/restaurant-web start",
     "start:whatsapp": "node whatsapp-bridge/index.js",

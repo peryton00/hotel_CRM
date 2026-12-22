@@ -31,6 +31,11 @@
   color-scheme: dark;
 }
 
+html,
+body {
+  overscroll-behavior: none;
+}
+
 body {
   background-color: var(--bg-app);
   color: var(--text-main);
@@ -39,6 +44,45 @@ body {
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
   transition: background-color 0.25s cubic-bezier(0.16, 1, 0.3, 1), color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Native touch & tap ergonomics */
+button,
+[role="button"],
+a[href],
+summary {
+  touch-action: manipulation;
+}
+
+button,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Prevent iOS Safari auto-zoom on form controls on mobile viewports */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}
+
+/* Safe-area inset helpers for notched displays & home indicators */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Scope hover-only lift/highlight states to pointer devices with true hover */
+@media (hover: hover) and (pointer: fine) {
+  .hover-lift:hover {
+    transform: translateY(-2px);
+  }
 }
 
 .font-display {

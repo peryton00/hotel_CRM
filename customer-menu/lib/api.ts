@@ -1,4 +1,5 @@
 import { dinerHeaders } from './diner-session';
+import type { Coupon } from './types';
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
 const RID = process.env.NEXT_PUBLIC_RESTAURANT_ID || '00000000-0000-0000-0000-000000000001';
 
@@ -144,21 +145,53 @@ export async function placeOrder(body: {
   }
 }
 
-export async function getCustomerOrders(_phone?: string, tableId?: string) {
+export async function getCustomerOrders(
+  phone?: string,
+  tableId?: string,
+  opts?: { limit?: number; offset?: number },
+) {
   try {
-    let url = '/api/order-history?view=guest';
-    if (tableId && tableId.trim().length > 0) {
-      url += `&table_id=${encodeURIComponent(tableId.trim())}`;
-    }
-    const keys: string[] = JSON.parse(sessionStorage.getItem('guest-receipts') || '[]');
-    if (!keys.length) return { data: [] };
-    const res = await fetch(url, { cache: 'no-store', headers: { 'x-order-receipts': keys.join(',') } });
+    const cleanPhone = (phone || '').replace(/\D/g, '').slice(-10);
+    const keys: string[] = typeof window !== 'undefined'
+      ? JSON.parse(sessionStorage.getItem('guest-receipts') || '[]')
+      : [];
+    if (!keys.length && cleanPhone.length < 10) return { data: [] };
+
+    const params = new URLSearchParams({ view: 'guest' });
+    if (tableId && tableId.trim().length > 0) params.set('table_id', tableId.trim());
+    if (cleanPhone.length === 10) params.set('phone', cleanPhone);
+    if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+    if (opts?.offset !== undefined) params.set('offset', String(opts.offset));
+
+    const headers: Record<string, string> = keys.length ? { 'x-order-receipts': keys.join(',') } : {};
+    const res = await fetch(`/api/order-history?${params.toString()}`, { cache: 'no-store', headers });
     if (!res.ok) {
       return { data: [] };
     }
     return res.json();
   } catch {
     return { data: [] };
+  }
+}
+
+export async function getCustomerSummary(phone: string): Promise<{
+  loyalty: any | null;
+  coupons: Coupon[];
+}> {
+  try {
+    const clean = phone.replace(/\D/g, '').slice(-10);
+    if (clean.length < 10) return { loyalty: null, coupons: [] };
+    const res = await fetch(`${BASE}/public/customer/summary?rid=${RID}&phone=${encodeURIComponent(clean)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return { loyalty: null, coupons: [] };
+    const json = await res.json();
+    return {
+      loyalty: json?.data?.loyalty ?? null,
+      coupons: Array.isArray(json?.data?.coupons) ? json.data.coupons : [],
+    };
+  } catch {
+    return { loyalty: null, coupons: [] };
   }
 }
 
@@ -174,6 +207,22 @@ export async function getCoupons(phone?: string) {
     return res.json();
   } catch {
     return { data: [] };
+  }
+}
+
+export async function lookupCustomerName(phone: string): Promise<string | null> {
+  try {
+    const clean = phone.replace(/\D/g, '');
+    if (clean.length < 10) return null;
+    const res = await fetch(`${BASE}/public/customer/name?rid=${RID}&phone=${encodeURIComponent(clean.slice(-10))}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const name = json?.data?.name;
+    return typeof name === 'string' && name.trim() ? name.trim() : null;
+  } catch {
+    return null;
   }
 }
 
@@ -197,10 +246,11 @@ export const lookupCustomer = getCustomerLoyalty;
 export async function updateCustomerProfile(phone: string, name: string) {
   try {
     const clean = phone.replace(/\D/g, '');
-    if (clean.length < 10 || !name.trim()) return null;
+    const headers = dinerHeaders(clean);
+    if (clean.length < 10 || !name.trim() || !headers.Authorization) return null;
     const res = await fetch(`${BASE}/public/customer/profile`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...dinerHeaders(clean) },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify({
         restaurant_id: RID,
         phone: clean,

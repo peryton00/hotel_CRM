@@ -1,6 +1,7 @@
 const authOrigin = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-export const phoneSignInEnabled = Boolean(authOrigin && publishableKey);
+// ponytail: OTP login disabled for customers; restore Boolean(authOrigin && publishableKey) to re-enable SMS OTP.
+export const phoneSignInEnabled = false;
 const sessionKey = 'diner-phone-session-v1';
 
 export function dinerHeaders(phone?: string): Record<string, string> {

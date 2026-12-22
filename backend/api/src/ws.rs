@@ -9,24 +9,21 @@ use axum::response::IntoResponse;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::mpsc;
-use tokio_stream::wrappers::UnboundedReceiverStream;
+use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt as _;
 use uuid::Uuid;
 
-static WS_CLIENTS: OnceLock<Arc<Mutex<Vec<mpsc::UnboundedSender<String>>>>> = OnceLock::new();
-static CRM_CLIENTS: OnceLock<Arc<Mutex<Vec<mpsc::UnboundedSender<String>>>>> = OnceLock::new();
+const CLIENT_QUEUE_CAP: usize = 128;
 
-fn clients() -> &'static Arc<Mutex<Vec<mpsc::UnboundedSender<String>>>> {
+static WS_CLIENTS: OnceLock<Arc<Mutex<Vec<mpsc::Sender<Arc<str>>>>>> = OnceLock::new();
+
+fn clients() -> &'static Arc<Mutex<Vec<mpsc::Sender<Arc<str>>>>> {
     WS_CLIENTS.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
-}
-
-fn crm_clients() -> &'static Arc<Mutex<Vec<mpsc::UnboundedSender<String>>>> {
-    CRM_CLIENTS.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
 }
 
 /// Checks if any CRM / POS terminal or client is actively connected over WebSocket or SSE
 pub fn has_active_crm_clients() -> bool {
-    let mut list = crm_clients().lock().unwrap();
+    let mut list = clients().lock().unwrap();
     list.retain(|tx| !tx.is_closed());
     !list.is_empty()
 }
@@ -163,8 +160,10 @@ pub fn broadcast_menu_availability(item_id: Uuid, is_available: bool) {
 }
 
 fn broadcast_str(order_json: &str) {
+    let payload: Arc<str> = Arc::from(order_json);
     let mut list = clients().lock().unwrap();
-    list.retain(|tx| tx.send(order_json.to_string()).is_ok());
+    // Disconnect slow or closed subscribers rather than dropping individual events or growing unboundedly.
+    list.retain(|tx| tx.try_send(Arc::clone(&payload)).is_ok());
 }
 
 pub async fn ws_handler(
@@ -215,16 +214,15 @@ fn session_lifetime(staff: &TenantContext) -> std::time::Duration {
 }
 
 async fn handle_socket(mut socket: WebSocket) {
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    clients().lock().unwrap().push(tx.clone());
-    crm_clients().lock().unwrap().push(tx);
+    let (tx, mut rx) = mpsc::channel::<Arc<str>>(CLIENT_QUEUE_CAP);
+    clients().lock().unwrap().push(tx);
 
     loop {
         tokio::select! {
             msg = rx.recv() => {
                 match msg {
                     Some(text) => {
-                        if socket.send(Message::Text(text)).await.is_err() {
+                        if socket.send(Message::Text(text.to_string())).await.is_err() {
                             break;
                         }
                     }
@@ -250,15 +248,39 @@ pub async fn sse_handler(
 pub(crate) fn event_stream(
     lifetime: std::time::Duration,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
-    let (tx, rx) = mpsc::unbounded_channel::<String>();
-    clients().lock().unwrap().push(tx.clone());
-    crm_clients().lock().unwrap().push(tx);
+    let (tx, rx) = mpsc::channel::<Arc<str>>(CLIENT_QUEUE_CAP);
+    clients().lock().unwrap().push(tx);
 
     let stream = futures_util::StreamExt::take_until(
-        UnboundedReceiverStream::new(rx),
+        ReceiverStream::new(rx),
         tokio::time::sleep(lifetime),
     )
-    .map(|msg| Ok(Event::default().data(msg)));
+    .map(|msg| Ok(Event::default().data(msg.as_ref())));
 
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broadcast_evicts_slow_subscriber_at_queue_cap() {
+        let (tx, mut rx) = mpsc::channel::<Arc<str>>(CLIENT_QUEUE_CAP);
+        clients().lock().unwrap().push(tx);
+
+        for i in 0..=CLIENT_QUEUE_CAP {
+            broadcast_str(&format!("{{\"seq\":{i}}}"));
+        }
+
+        let mut drained = 0;
+        while rx.try_recv().is_ok() {
+            drained += 1;
+        }
+        assert_eq!(drained, CLIENT_QUEUE_CAP);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+    }
 }

@@ -33,6 +33,17 @@ export function needsKitchen(order: Order) {
     order.paymentStatus !== 'PAID' && (order.status === 'PENDING' || order.status === 'ACCEPTED')
   );
 }
+function countLessThan(sorted: number[], target: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 export function groupOrdersIntoSessions(ordersList: Order[]): OrderSessionGroup[] {
   const sessionMap = new Map<string, Order[]>();
 
@@ -44,13 +55,15 @@ export function groupOrdersIntoSessions(ordersList: Order[]): OrderSessionGroup[
     times.push(Date.parse(order.settledAt));
     closures.set(order.seatingSessionId, times);
   }
+  for (const times of closures.values()) {
+    times.sort((a, b) => a - b);
+  }
 
   for (const ord of ordersList) {
     let key = '';
     if (ord.seatingSessionId) {
-      const visit = (closures.get(ord.seatingSessionId) ?? []).filter(
-        (t) => t < Date.parse(ord.createdAt),
-      ).length;
+      const times = closures.get(ord.seatingSessionId);
+      const visit = times ? countLessThan(times, Date.parse(ord.createdAt)) : 0;
       key = `sess_${ord.seatingSessionId}_${visit}_${ord.paymentStatus === 'PAID' || ord.paymentStatus === 'REFUNDED' ? 'closed' : ord.status === 'CANCELLED' ? ord.id : ord.isSplit ? 'split_' + ord.splitCount : 'open'}`;
     } else {
       // No session ID → each order is its own standalone session.

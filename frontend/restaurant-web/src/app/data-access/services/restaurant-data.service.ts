@@ -1404,6 +1404,49 @@ export class RestaurantDataService {
     return { success: true, order: updatedOrder };
   }
 
+  private mergeOrders(current: Order[], incoming: Order[], includeInvalidLocalIds: boolean): Order[] {
+    const pendingOutboxIds = new Set(
+      this.offlineOutbox()
+        .map((act) => act.orderId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    const pendingLocalOrders: Order[] = [];
+    const pendingLocalIds = new Set<string>();
+    const currentById = new Map<string, Order>();
+
+    for (const localOrd of current) {
+      currentById.set(localOrd.id, localOrd);
+      if (
+        pendingOutboxIds.has(localOrd.id) ||
+        (includeInvalidLocalIds && !this.isValidUuid(localOrd.id))
+      ) {
+        pendingLocalOrders.push(localOrd);
+        pendingLocalIds.add(localOrd.id);
+      }
+    }
+
+    const mergedIncoming: Order[] = [];
+    for (const m of incoming) {
+      if (pendingLocalIds.has(m.id)) continue;
+      const loc = currentById.get(m.id);
+      if (loc) {
+        const locStage = this.getOrderStageIndex(loc.status);
+        const mStage = this.getOrderStageIndex(m.status);
+        const status = locStage > mStage ? loc.status : m.status;
+        mergedIncoming.push({
+          ...m,
+          status,
+          isSplit: m.isSplit || loc.isSplit,
+          splitCount: m.splitCount || loc.splitCount,
+        });
+      } else {
+        mergedIncoming.push(m);
+      }
+    }
+
+    return [...pendingLocalOrders, ...mergedIncoming];
+  }
+
   // Real-time on-demand refresh triggers
   refreshOrders(): void {
     this.isOrdersLoading.set(true);
@@ -1413,33 +1456,7 @@ export class RestaurantDataService {
         const mapped = rawOrders
           .map((o: any) => this.mapApiOrder(o))
           .filter((m: any) => m.id && (m.items || []).length > 0);
-        const current = this.orders();
-        const pendingOutbox = this.offlineOutbox();
-        const pendingLocalOrders = current.filter(
-          (localOrd) =>
-            pendingOutbox.some((act) => act.orderId === localOrd.id) ||
-            !this.isValidUuid(localOrd.id),
-        );
-        const merged = [
-          ...pendingLocalOrders,
-          ...mapped
-            .filter((m: any) => !pendingLocalOrders.some((p) => p.id === m.id))
-            .map((m: Order) => {
-              const loc = current.find((c) => c.id === m.id);
-              if (loc) {
-                const locStage = this.getOrderStageIndex(loc.status);
-                const mStage = this.getOrderStageIndex(m.status);
-                const status = locStage > mStage ? loc.status : m.status;
-                return {
-                  ...m,
-                  status,
-                  isSplit: m.isSplit || loc.isSplit,
-                  splitCount: m.splitCount || loc.splitCount,
-                };
-              }
-              return m;
-            }),
-        ];
+        const merged = this.mergeOrders(this.orders(), mapped, true);
         this.orders.set(merged);
         this.isOrdersLoading.set(false);
         this.ordersLoaded.set(true);
@@ -1492,8 +1509,9 @@ export class RestaurantDataService {
                   .map((a) => a.entityId || a.orderId)
                   .filter(Boolean),
               );
+              const mappedById = new Map(mapped.map((m) => [m.id, m]));
               for (const lt of localTables) {
-                const existing = mapped.find((m) => m.id === lt.id);
+                const existing = mappedById.get(lt.id);
                 if (existing) {
                   if (lt.section) existing.section = lt.section;
                   if (lt.posX !== undefined) existing.posX = lt.posX;
@@ -3207,11 +3225,14 @@ export class RestaurantDataService {
     return { success: true };
   }
 
+  private orderPollInFlight = false;
+
   private startOrderLivePolling(): void {
     if (typeof window === 'undefined' || this.pollIntervalId) return;
 
     this.pollIntervalId = setInterval(() => {
-      if (!this.isOnline()) return;
+      if (!this.isOnline() || this.orderPollInFlight) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (Date.now() >= this.nextMessageRetry) {
         this.nextMessageRetry = Date.now() + 60000;
         const ids = this.readLocal<string[]>('pendingReceiptMessages', []);
@@ -3221,8 +3242,10 @@ export class RestaurantDataService {
         }
       }
 
+      this.orderPollInFlight = true;
       this.api.get<any>('/orders?days=2').subscribe({
         next: (res) => {
+          this.orderPollInFlight = false;
           const rawOrders = Array.isArray(res) ? res : res?.items || [];
           if (!rawOrders || rawOrders.length === 0) return;
 
@@ -3236,30 +3259,7 @@ export class RestaurantDataService {
           const newOrders = mappedOrders.filter((m: Order) => !currentIds.has(m.id));
           if (newOrders.length > 0) {
             if (newOrders.some((m: Order) => m.customerPhone)) this.loadCustomers();
-            const pendingOutbox = this.offlineOutbox();
-            const pendingLocalOrders = currentOrders.filter((localOrd) =>
-              pendingOutbox.some((act) => act.orderId === localOrd.id),
-            );
-            const merged = [
-              ...pendingLocalOrders,
-              ...mappedOrders
-                .filter((m: any) => !pendingLocalOrders.some((p) => p.id === m.id))
-                .map((m: any) => {
-                  const loc = currentOrders.find((c) => c.id === m.id);
-                  if (loc) {
-                    const locStage = this.getOrderStageIndex(loc.status);
-                    const mStage = this.getOrderStageIndex(m.status);
-                    const status = locStage > mStage ? loc.status : m.status;
-                    return {
-                      ...m,
-                      status,
-                      isSplit: m.isSplit || loc.isSplit,
-                      splitCount: m.splitCount || loc.splitCount,
-                    };
-                  }
-                  return m;
-                }),
-            ];
+            const merged = this.mergeOrders(currentOrders, mappedOrders, false);
             this.orders.set(merged);
             this.saveLocal('orders', merged);
 
@@ -3274,6 +3274,7 @@ export class RestaurantDataService {
           }
         },
         error: () => {
+          this.orderPollInFlight = false;
           // Silent catch for background poll
         },
       });
@@ -5786,14 +5787,37 @@ export class RestaurantDataService {
     );
   }
 
+  private lastSavedLocal = new Map<string, string>();
+  private quotaWarned = false;
+
   /**
-   * Authoritative business records are persisted in PostgreSQL.
-   * saveLocal is a no-op method to safely absorb legacy calls without writing business state to localStorage.
+   * Authoritative business records are persisted in SQLite/PostgreSQL.
+   * Coalesces unchanged writes and bounds display caches while preserving offline outbox queues.
    */
   saveLocal(key: string, data: any): void {
     if (key === 'ingredients' || key === 'recipes') return;
     try {
-      localStorage.setItem(key, JSON.stringify(data));
-    } catch (e) {}
+      let bounded = data;
+      if (
+        Array.isArray(data) &&
+        data.length > 200 &&
+        (key === 'orders' ||
+          key === 'customers' ||
+          key === 'reservations' ||
+          key === 'invoices' ||
+          key === 'audit_logs')
+      ) {
+        bounded = data.slice(0, 200);
+      }
+      const serialized = JSON.stringify(bounded);
+      if (this.lastSavedLocal.get(key) === serialized) return;
+      localStorage.setItem(key, serialized);
+      this.lastSavedLocal.set(key, serialized);
+    } catch (e) {
+      if (!this.quotaWarned) {
+        this.quotaWarned = true;
+        console.warn(`[RestaurantDataService] localStorage write failed for "${key}"`, e);
+      }
+    }
   }
 }

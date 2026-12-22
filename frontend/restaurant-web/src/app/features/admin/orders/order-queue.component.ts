@@ -9127,10 +9127,11 @@ export class OrderQueueComponent {
     return session.orders.some((o) => o.id === selId);
   }
 
+  allOrderSessions = computed(() => this.groupOrdersIntoSessions(this.orders()));
+
   getSessionOrders(ord: Order | null): Order[] {
     if (!ord) return [];
-    const groups = this.groupOrdersIntoSessions(this.orders());
-    const sess = groups.find((g) => g.orders.some((o) => o.id === ord.id));
+    const sess = this.allOrderSessions().find((g) => g.orders.some((o) => o.id === ord.id));
     return sess ? sess.orders : [ord];
   }
 
@@ -9138,7 +9139,7 @@ export class OrderQueueComponent {
     const selected = this.selectedSidePanelOrder();
     return (
       selected &&
-      this.groupOrdersIntoSessions(this.orders()).find((session) =>
+      this.allOrderSessions().find((session) =>
         session.orders.some((order) => order.id === selected.id),
       )
     );
@@ -9157,7 +9158,7 @@ export class OrderQueueComponent {
   );
 
   activeOrdersCount = computed(() => {
-    return this.groupOrdersIntoSessions(this.orders()).filter(
+    return this.allOrderSessions().filter(
       (g) =>
         !g.isAllCompleted &&
         !g.isAllPaid &&
@@ -9167,7 +9168,7 @@ export class OrderQueueComponent {
   });
 
   countByStatus(status: OrderStatus): number {
-    const groups = this.groupOrdersIntoSessions(this.orders());
+    const groups = this.allOrderSessions();
     if (status === 'COMPLETED') {
       return groups.filter(
         (g) => g.isAllCompleted || g.isAllPaid || g.effectiveStatus === 'COMPLETED',
@@ -9177,8 +9178,7 @@ export class OrderQueueComponent {
   }
 
   filteredOrderSessions = computed(() => {
-    const all = this.orders();
-    const groups = this.groupOrdersIntoSessions(all);
+    const groups = this.allOrderSessions();
     const st = this.selectedStatus();
 
     let list = groups;

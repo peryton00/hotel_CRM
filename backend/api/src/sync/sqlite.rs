@@ -193,12 +193,19 @@ async fn flush(
     )
     .fetch_all(pool)
     .await?;
+    // Preserve per-aggregate FIFO ordering without letting one failing aggregate starve others.
+    let mut failed_aggregates = std::collections::HashSet::<String>::new();
+    let mut first_err: Option<Box<dyn std::error::Error + Send + Sync>> = None;
     for row in rows {
         let id: String = row.try_get("event_id")?;
+        let agg_raw: String = row.try_get("aggregate_id")?;
+        if failed_aggregates.contains(&agg_raw) {
+            continue;
+        }
         let retry_count: i64 = row.try_get("retry_count")?;
         let event = OutboxRow {
             event_id: Uuid::parse_str(&id)?,
-            aggregate_id: Uuid::parse_str(row.try_get("aggregate_id")?)?,
+            aggregate_id: Uuid::parse_str(&agg_raw)?,
             event_type: row.try_get("event_type")?,
             idempotency_key: row.try_get("idempotency_key")?,
             payload: serde_json::from_str(row.try_get("payload")?)?,
@@ -226,7 +233,11 @@ async fn flush(
                 .execute(pool)
                 .await?;
             }
-            return Err(error.into());
+            failed_aggregates.insert(agg_raw);
+            if first_err.is_none() {
+                first_err = Some(error.into());
+            }
+            continue;
         }
         sqlx::query(
             "UPDATE sync_outbox SET status='SYNCED',synced_at=datetime('now'),next_retry_at=NULL,last_error=NULL WHERE event_id=?",
@@ -234,6 +245,9 @@ async fn flush(
         .bind(id)
         .execute(pool)
         .await?;
+    }
+    if let Some(err) = first_err {
+        return Err(err);
     }
     Ok(())
 }
@@ -249,7 +263,7 @@ async fn rows(db: &mut sqlx::SqliteConnection, sql: &str) -> SyncResult<Vec<serd
 async fn cycle(
     pool: &SqlitePool,
     client: &DeviceClient,
-    last: &mut Option<serde_json::Value>,
+    _last: &mut Option<serde_json::Value>,
 ) -> SyncResult<()> {
     let mut tx = pool.begin().await?;
     let Some(restaurant) = rows(&mut tx, "SELECT * FROM restaurants ORDER BY id LIMIT 1")
@@ -324,8 +338,8 @@ async fn cycle(
         .execute(pool)
         .await?;
     }
-    *last = Some(serde_json::json!([restaurant, categories, items, tables]));
-    flush(pool, client).await?;
+    drop((restaurant, categories, items, tables));
+    let flush_res = flush(pool, client).await;
     let tickets: Vec<crate::models::order::OrderWithItems> =
         client.post(&SyncRequest::Pending).await?;
     for ticket in tickets {
@@ -365,6 +379,7 @@ async fn cycle(
         .post::<()>(&SyncRequest::Heartbeat { restaurant_id: id })
         .await?;
     sqlx::query("INSERT INTO sync_checkpoints(id,last_synced_timestamp) VALUES('device_gateway',datetime('now')) ON CONFLICT(id) DO UPDATE SET last_synced_timestamp=excluded.last_synced_timestamp").execute(pool).await?;
+    flush_res?;
     Ok(())
 }
 #[cfg(test)]

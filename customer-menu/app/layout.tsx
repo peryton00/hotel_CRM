@@ -1,13 +1,28 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { CartProvider } from '@/lib/cart-context';
 import { Toaster } from 'dynaura';
 import { SettlementFeedback } from '@/components/SettlementFeedback';
 import { PreventDoubleClick } from '@/components/PreventDoubleClick';
 
+export const viewport: Viewport = {
+  viewportFit: 'cover',
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f8f6f2' },
+    { media: '(prefers-color-scheme: dark)', color: '#0c0e12' },
+  ],
+};
+
 export const metadata: Metadata = {
   title: 'Restaurant Menu & Dining Orders',
   description: 'View fresh dishes, customize options, and order directly from your table.',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Menu',
+  },
   icons: {
     icon: [
       { url: '/logo.svg', type: 'image/svg+xml' },
@@ -45,7 +60,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="bg-[#f8f6f2] dark:bg-[#0c0e12] text-neutral-900 dark:text-neutral-100 antialiased min-h-screen transition-colors duration-200">
+      <body className="bg-[#f8f6f2] dark:bg-[#0c0e12] text-neutral-900 dark:text-neutral-100 antialiased min-h-dvh transition-colors duration-200">
         <PreventDoubleClick />
         <SettlementFeedback />
         <Toaster />

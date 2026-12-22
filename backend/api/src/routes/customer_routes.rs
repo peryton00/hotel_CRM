@@ -24,11 +24,15 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct CustomerSearchQuery {
     pub search: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ReservationQuery {
     pub from_time: Option<DateTime<Utc>>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 pub async fn list_customers(

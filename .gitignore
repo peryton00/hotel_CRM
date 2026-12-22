@@ -68,4 +68,5 @@ Thumbs.db
 # --- Temporary & Agent Scratch Dirs ---
 .system_generated/
 scratch/
+performance-results/
 auth_info_baileys/

@@ -263,6 +263,14 @@ pub fn create_router(state: AppState) -> Router {
             get(public_routes::get_public_loyalty_config),
         )
         .route(
+            "/public/customer/name",
+            get(public_routes::get_public_customer_name),
+        )
+        .route(
+            "/public/customer/summary",
+            get(public_routes::get_public_customer_summary),
+        )
+        .route(
             "/public/customer/loyalty",
             get(public_routes::get_public_customer_loyalty),
         )

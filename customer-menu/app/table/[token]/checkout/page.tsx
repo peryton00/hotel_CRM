@@ -4,7 +4,7 @@ import { watchTable } from "@/lib/table-notifications";
 import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { useCart } from '@/lib/cart-context';
-import { placeOrder, getCustomerOrders, getTable, getCustomerLoyalty, getCoupons } from '@/lib/api';
+import { placeOrder, getCustomerOrders, getTable, getCustomerLoyalty, getCoupons, lookupCustomerName } from '@/lib/api';
 import type { CustomerPastOrder, TableInfo } from '@/lib/types';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { CustomerAccountDrawer, AccountButton } from '@/components/CustomerAccountDrawer';
@@ -236,13 +236,20 @@ function CheckoutContent() {
     if (isValidPhone10(clean)) {
       setIsLookingUp(true);
       try {
-        const info = await getCustomerLoyalty(clean);
+        const foundName = await lookupCustomerName(clean);
         if (version !== lookupVersion.current) return;
-        if (info?.name) {
-          setName(info.name);
-          setLookupMessage(`Found registered diner: ${info.name} 🎉`);
+        if (foundName) {
+          setName(foundName);
+          setLookupMessage(`Welcome back, ${foundName}!`);
         } else {
-          setLookupMessage('Enter your name, or verify your phone in Account to load your dining profile.');
+          const info = await getCustomerLoyalty(clean);
+          if (version !== lookupVersion.current) return;
+          if (info?.name) {
+            setName(info.name);
+            setLookupMessage(`Found registered diner: ${info.name} 🎉`);
+          } else {
+            setLookupMessage('');
+          }
         }
       } catch {
         setLookupMessage('');
@@ -675,11 +682,6 @@ function CheckoutContent() {
               <div className="min-w-0">
                 <div className="text-[10px] text-neutral-400 dark:text-neutral-500 font-bold uppercase tracking-wider flex items-center gap-1.5">
                   <span>Diner Details</span>
-                  {loyaltyData?.loyalty_tier && (
-                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-bold">
-                      {loyaltyData.loyalty_tier}
-                    </span>
-                  )}
                 </div>
                 <div className="font-extrabold text-xs text-neutral-900 dark:text-neutral-100 truncate">
                   {name || 'Guest Diner'} • <span className="tabular-nums font-mono text-neutral-500 dark:text-neutral-400">+91 {phone}</span>
@@ -773,7 +775,7 @@ function CheckoutContent() {
                     Loyalty Milestone &amp; Rewards
                   </h3>
                   <p className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                    Tier: <span className="font-bold text-amber-700 dark:text-amber-400">{loyaltyData?.loyalty_tier || 'BRONZE'}</span> • Verified Dining
+                    Verified Dining
                   </p>
                 </div>
               </div>

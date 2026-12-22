@@ -138,7 +138,9 @@ async fn customers(
     Query(q): Query<CustomerSearchQuery>,
 ) -> Response {
     let (_, _, _, rid) = identity(&s, &h).await?;
-    let rows=sqlx::query("SELECT * FROM customers WHERE restaurant_id=?1 AND id IN (SELECT id FROM customer_phone_lookup WHERE length(digits) BETWEEN 10 AND 15 AND digits NOT GLOB '*[^0-9]*') AND (?2 IS NULL OR instr(lower(name),lower(?2))>0 OR instr(phone,?2)>0) ORDER BY name").bind(rid).bind(q.search).fetch_all(&s.pool).await?;
+    let limit = q.limit.unwrap_or(200).clamp(1, 1000);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let rows=sqlx::query("SELECT * FROM customers WHERE restaurant_id=?1 AND id IN (SELECT id FROM customer_phone_lookup WHERE length(digits) BETWEEN 10 AND 15 AND digits NOT GLOB '*[^0-9]*') AND (?2 IS NULL OR instr(lower(name),lower(?2))>0 OR instr(phone,?2)>0) ORDER BY name LIMIT ?3 OFFSET ?4").bind(rid).bind(q.search).bind(limit).bind(offset).fetch_all(&s.pool).await?;
     ok(json!(rows
         .into_iter()
         .map(record)
@@ -223,7 +225,9 @@ async fn reservations(
     Query(q): Query<ReservationQuery>,
 ) -> Response {
     let (_, _, _, rid) = identity(&s, &h).await?;
-    let rows=sqlx::query("SELECT * FROM reservations WHERE restaurant_id=?1 AND (?2 IS NULL OR julianday(reservation_time)>=julianday(?2)) ORDER BY reservation_time").bind(rid).bind(q.from_time.map(|v|v.to_rfc3339())).fetch_all(&s.pool).await?;
+    let limit = q.limit.unwrap_or(200).clamp(1, 1000);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let rows=sqlx::query("SELECT * FROM reservations WHERE restaurant_id=?1 AND (?2 IS NULL OR julianday(reservation_time)>=julianday(?2)) ORDER BY reservation_time LIMIT ?3 OFFSET ?4").bind(rid).bind(q.from_time.map(|v|v.to_rfc3339())).bind(limit).bind(offset).fetch_all(&s.pool).await?;
     ok(json!(rows
         .into_iter()
         .map(record)
