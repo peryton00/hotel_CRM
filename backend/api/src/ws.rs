@@ -251,11 +251,9 @@ pub(crate) fn event_stream(
     let (tx, rx) = mpsc::channel::<Arc<str>>(CLIENT_QUEUE_CAP);
     clients().lock().unwrap().push(tx);
 
-    let stream = futures_util::StreamExt::take_until(
-        ReceiverStream::new(rx),
-        tokio::time::sleep(lifetime),
-    )
-    .map(|msg| Ok(Event::default().data(msg.as_ref())));
+    let stream =
+        futures_util::StreamExt::take_until(ReceiverStream::new(rx), tokio::time::sleep(lifetime))
+            .map(|msg| Ok(Event::default().data(msg.as_ref())));
 
     Sse::new(stream).keep_alive(KeepAlive::default())
 }

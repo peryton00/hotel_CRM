@@ -231,4 +231,3 @@ async fn sqlite_read_baseline_and_contract() {
         output.display()
     );
 }
-

@@ -1404,7 +1404,11 @@ export class RestaurantDataService {
     return { success: true, order: updatedOrder };
   }
 
-  private mergeOrders(current: Order[], incoming: Order[], includeInvalidLocalIds: boolean): Order[] {
+  private mergeOrders(
+    current: Order[],
+    incoming: Order[],
+    includeInvalidLocalIds: boolean,
+  ): Order[] {
     const pendingOutboxIds = new Set(
       this.offlineOutbox()
         .map((act) => act.orderId)

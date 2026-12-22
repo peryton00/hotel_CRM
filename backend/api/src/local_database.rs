@@ -189,9 +189,8 @@ pub async fn verify_backup(path: &Path) -> Result<(), BackupError> {
     }
     let mut file = std::fs::File::open(path)?;
     let mut header = [0u8; 16];
-    std::io::Read::read_exact(&mut file, &mut header).map_err(|_| {
-        BackupError::InvalidInput("Backup file is empty or truncated".into())
-    })?;
+    std::io::Read::read_exact(&mut file, &mut header)
+        .map_err(|_| BackupError::InvalidInput("Backup file is empty or truncated".into()))?;
     if &header != b"SQLite format 3\0" {
         return Err(BackupError::InvalidInput(
             "File is not a valid SQLite database".into(),

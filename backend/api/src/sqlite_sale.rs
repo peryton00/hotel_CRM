@@ -266,7 +266,10 @@ async fn list(
     for row in items_query.fetch_all(&mut *tx).await? {
         let item = record(row)?;
         if let Some(oid) = item["order_id"].as_str() {
-            items_by_order.entry(oid.to_string()).or_default().push(item);
+            items_by_order
+                .entry(oid.to_string())
+                .or_default()
+                .push(item);
         }
     }
 

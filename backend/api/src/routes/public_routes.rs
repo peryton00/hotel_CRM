@@ -155,8 +155,7 @@ pub async fn get_public_restaurant_status(
 static STATUS_MONITORS: OnceLock<Mutex<HashMap<Uuid, tokio::sync::watch::Sender<Option<bool>>>>> =
     OnceLock::new();
 
-fn status_monitors(
-) -> &'static Mutex<HashMap<Uuid, tokio::sync::watch::Sender<Option<bool>>>> {
+fn status_monitors() -> &'static Mutex<HashMap<Uuid, tokio::sync::watch::Sender<Option<bool>>>> {
     STATUS_MONITORS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
