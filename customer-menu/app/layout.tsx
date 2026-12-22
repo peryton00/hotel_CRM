@@ -1,12 +1,9 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { CartProvider } from '@/lib/cart-context';
-import { Analytics } from '@vercel/analytics/next';
-import { SpeedInsights } from '@vercel/speed-insights/next';
 import { Toaster } from 'dynaura';
 import { SettlementFeedback } from '@/components/SettlementFeedback';
 import { PreventDoubleClick } from '@/components/PreventDoubleClick';
-
 
 export const metadata: Metadata = {
   title: 'Restaurant Menu & Dining Orders',
@@ -53,8 +50,6 @@ export default function RootLayout({
         <SettlementFeedback />
         <Toaster />
         <CartProvider>{children}</CartProvider>
-        <Analytics />
-        <SpeedInsights />
       </body>
     </html>
   );

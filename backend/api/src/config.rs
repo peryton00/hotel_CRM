@@ -78,7 +78,7 @@ impl AppConfig {
             .to_ascii_lowercase();
 
         let allowed_origins_raw = env::var("ALLOWED_ORIGINS")
-            .unwrap_or_else(|_| "http://tauri.localhost,https://tauri.localhost,tauri://localhost,http://localhost:4200,http://127.0.0.1:4200,http://localhost:3001,http://127.0.0.1:3001,https://gurukripadhaba-menu.vercel.app,http://127.0.0.1:3000,http://localhost:3000".to_string());
+            .unwrap_or_else(|_| "http://tauri.localhost,https://tauri.localhost,tauri://localhost,http://localhost:4200,http://127.0.0.1:4200,http://localhost:3001,http://127.0.0.1:3001,http://127.0.0.1:3000,http://localhost:3000".to_string());
 
         let allowed_origins = allowed_origins_raw
             .split(',')

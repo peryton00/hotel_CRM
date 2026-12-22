@@ -27,7 +27,7 @@ If the restaurant loses internet connectivity, the local administration CRM and 
 We are transitioning to a **Desktop-First, Offline-First Restaurant Management Architecture**:
 - **Primary Operational Core (The Desktop App)**: Packaged via **Tauri 2** embedding the Angular Admin CRM frontend, a locally spawned or embedded **Rust Axum backend**, and a **Local PostgreSQL database**. All floor operations (POS billing, order dispatch, kitchen tickets, split payments, inventory deduction, and staff attendance) execute against Local PostgreSQL with strict ACID guarantees and zero latency, running 100% offline indefinitely without internet connectivity.
 - **Transactional Cloud Synchronization Engine**: An asynchronous background Rust synchronization worker utilizing the **Transactional Outbox Pattern** locally and a corresponding Cloud Inbox/Outbox in Supabase. Operational changes are committed locally first, queued as immutable event records, and synchronized when internet connectivity is active.
-- **Decoupled Cloud Customer QR Experience**: A lightweight, standalone web application deployed directly on global cloud edge infrastructure (e.g. Supabase Edge / Cloudflare Pages / Vercel / Render Static). Customers scanning physical QR codes over mobile data (4G/5G) fetch menu catalogs directly from Supabase CDN projections and submit digital orders into a Cloud Orders Inbox.
+- **Decoupled Cloud Customer QR Experience**: A lightweight, standalone web application deployed directly on global cloud edge infrastructure (e.g. Cloudflare Workers). Customers scanning physical QR codes over mobile data (4G/5G) fetch menu catalogs directly from Supabase CDN projections and submit digital orders into a Cloud Orders Inbox.
 - **On-Demand Restaurant Health Check Gateway**: Replaces battery-draining continuous heartbeats with an event-driven, on-demand availability probe. Because the restaurant's desktop system is behind a private NAT/LAN router and customers are on cellular mobile data, direct peer-to-peer browser-to-desktop HTTP requests fail. A persistent, secure outbound WebSocket connection from the local Rust server to a Cloud Gateway mediates instantaneous availability checks before customers submit digital orders.
 - **Optional Admin PWA**: A remote web management shell accessing Supabase and the Cloud API for read-heavy operations (remote revenue dashboards, reports, and customer directories) and non-conflicting master administrative tasks (e.g., menu adjustments).
 
@@ -578,7 +578,7 @@ flowchart TD
 | **Local Operations** | None (Cloud-dependent) | Tauri Desktop + Local PostgreSQL | **$0** (Runs on restaurant's existing PC) |
 | **Backend Compute** | Render Web Service (Starter Plan ~$7–$25/mo) | Render service eliminated or downgraded to minimal edge worker | **Saves ~$84–$300/year** per restaurant |
 | **Cloud Database** | Supabase PostgreSQL (High connection pool load) | Supabase Cloud (Drastically reduced query volume; only sync batches & customer reads) | Fits comfortably in Supabase Free/Pro tiers without connection pool starvation |
-| **Customer Web Hosting** | Render Web App | Cloudflare Pages / Vercel / Supabase Edge CDN | **$0** (Free static edge tiers) |
+| **Customer Web Hosting** | Render Web App | Cloudflare Workers | Subject to Workers usage and plan limits |
 | **Availability Gateway** | None | Lightweight WebSocket relay worker | Minimal cost (< $5/mo or free tier) |
 
 ### Operational Trade-Offs

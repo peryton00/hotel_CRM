@@ -414,7 +414,7 @@ interface WhatsAppOutboxSummary {
                       type="url"
                       class="form-input has-icon"
                       [(ngModel)]="profile.customerMenuUrl"
-                      placeholder="https://gurukripadhaba-menu.vercel.app"
+                      placeholder="https://YOUR_WORKER.YOUR_SUBDOMAIN.workers.dev"
                     />
                   </div>
                   <span class="field-hint">
@@ -9071,7 +9071,7 @@ export class SettingsComponent implements OnInit {
     customerMenuUrl:
       (typeof localStorage !== 'undefined' &&
         localStorage.getItem('hotel_crm_customer_menu_url')) ||
-      'https://gurukripadhaba-menu.vercel.app',
+      '',
     googleReviewUrl:
       (typeof localStorage !== 'undefined' &&
         localStorage.getItem('hotel_crm_google_review_url')) ||
@@ -9460,7 +9460,7 @@ export class SettingsComponent implements OnInit {
             localStorage.getItem('hotel_crm_customer_menu_url')) ||
           res.contact?.website ||
           environment.customerMenuUrl ||
-          'https://gurukripadhaba-menu.vercel.app',
+          '',
         googleReviewUrl:
           (res as any)?.google_review_url ||
           res.googleReviewUrl ||
@@ -9510,11 +9510,7 @@ export class SettingsComponent implements OnInit {
   }
 
   saveSettings(): void {
-    const cleanMenuUrl = (
-      this.profile.customerMenuUrl ||
-      environment.customerMenuUrl ||
-      'https://gurukripadhaba-menu.vercel.app'
-    ).trim();
+    const cleanMenuUrl = (this.profile.customerMenuUrl || environment.customerMenuUrl || '').trim();
     const cleanGoogleReviewUrl = (this.profile.googleReviewUrl || '').trim();
     const cleanFssaiNumber = (this.profile.fssaiNumber || '').trim();
     const cleanInvoiceFooter = (this.profile.invoiceFooter || '').trim();
@@ -9688,10 +9684,11 @@ export class SettingsComponent implements OnInit {
   }
 
   copyMenuUrl(): void {
-    const url =
-      this.profile.customerMenuUrl ||
-      environment.customerMenuUrl ||
-      'https://gurukripadhaba-menu.vercel.app';
+    const url = this.profile.customerMenuUrl || environment.customerMenuUrl || '';
+    if (!url.trim()) {
+      this.toastService.warning('Save the hosted customer menu URL first.');
+      return;
+    }
     if (navigator?.clipboard) {
       navigator.clipboard.writeText(url).then(() => {
         this.toastService.success('Customer Mobile Menu URL copied to clipboard');
@@ -9702,11 +9699,11 @@ export class SettingsComponent implements OnInit {
   }
 
   openMenuUrl(): void {
-    const raw = (
-      this.profile.customerMenuUrl ||
-      environment.customerMenuUrl ||
-      'https://gurukripadhaba-menu.vercel.app'
-    ).trim();
+    const raw = (this.profile.customerMenuUrl || environment.customerMenuUrl || '').trim();
+    if (!raw) {
+      this.toastService.warning('Save the hosted customer menu URL first.');
+      return;
+    }
     const lower = raw.toLowerCase();
     if (
       lower.startsWith('javascript:') ||

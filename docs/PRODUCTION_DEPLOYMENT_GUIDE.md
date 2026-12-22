@@ -1,6 +1,6 @@
 # Deploy one restaurant
 
-The public menu runs on Vercel, the guest API runs on Render, and Render connects to Supabase PostgreSQL. The Windows CRM runs locally with SQLite. The till initiates an outbound HTTPS connection to Render, so the restaurant router needs no port forwarding.
+The public menu runs on Cloudflare Workers, the guest API runs on Render, and Render connects to Supabase PostgreSQL. The Windows CRM runs locally with SQLite. The till initiates an outbound HTTPS connection to Render, so the restaurant router needs no port forwarding.
 
 The blocks below use **KEY: VALUE** to show each dashboard entry. Enter the left side in the **Key** field and the right side in **Value**. Replace angle-bracket placeholders with your own values. In a local `.env` file use `KEY=VALUE` instead.
 
@@ -20,7 +20,7 @@ node -p "require('node:crypto').randomBytes(32).toString('hex')"
 
 Push the release to the Git repository you intend to deploy. In Render choose **New → Blueprint**, connect that repository and select the release branch. Use the root [render.yaml](../render.yaml). For an existing service use **Environment** to update values and deploy the release to that service. [Render dashboard](https://dashboard.render.com/) · [Blueprint deployment](https://render.com/docs/infrastructure-as-code) · [Environment settings](https://render.com/docs/configure-environment-variables)
 
-Enter these values when Render prompts for secrets. Use the intended permanent Vercel production origin for `ALLOWED_ORIGINS`. If you don't have it yet, complete step 3 and update Render with the assigned domain before testing checkout.
+Enter these values when Render prompts for secrets. Use the intended permanent Cloudflare Workers production origin for `ALLOWED_ORIGINS`. If you don't have it yet, complete step 3 and update Render with the assigned domain before testing checkout.
 
 ```text
 DATABASE_URL: postgresql://postgres.<project-ref>:<encoded-password>@<session-pooler-host>:5432/postgres?sslmode=require
@@ -45,29 +45,11 @@ ALLOW_DEV_AUTH: false
 | Start command | `./target/release/migrate && ./target/release/hotel_crm_api` |
 | Health check | `/health/ready` |
 
-After deployment, copy the service's public **HTTPS URL** from its Overview. Open `https://<render-host>/health/ready` and look for HTTP 200 and `"status":"ready"`. The same Render origin supplies the Vercel API URL and the till sync URL. Leave `LOCAL_DATABASE_URL` unset on Render.
+After deployment, copy the service's public **HTTPS URL** from its Overview. Open `https://<render-host>/health/ready` and look for HTTP 200 and `"status":"ready"`. The same Render origin supplies the Cloudflare Workers API URL and the till sync URL. Leave `LOCAL_DATABASE_URL` unset on Render.
 
-## 3. Deploy the customer menu on Vercel
+## 3. Deploy the customer menu on Cloudflare Workers
 
-Choose **Add New → Project**, import the same repository, select **Next.js** and set **Root Directory** to `customer-menu`. Keep the framework defaults for install, build and output. Under **Environment Variables**, add the following to **Production**, then deploy. Copy the permanent domain from **Settings → Domains** and use its full HTTPS origin in Render's `ALLOWED_ORIGINS`. Save and redeploy Render if you changed it. [Import a Vercel project](https://vercel.com/new) · [Environment variables](https://vercel.com/docs/environment-variables)
-
-```text
-NEXT_PUBLIC_API_URL: https://<render-host>
-NEXT_PUBLIC_RESTAURANT_ID: 00000000-0000-0000-0000-000000000001
-```
-
-The UUID above is the restaurant row created by the schema and used by the till. The API URL is the Render origin without an `/api/v1` suffix. Redeploy Vercel after changing public variables so the new values reach the browser.
-
-For live table notifications, set `NEXT_PUBLIC_SUPABASE_URL` to the project URL and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to the public anon or publishable key. A table change sends an empty Broadcast message and the menu fetches the current status from Render. Allow public Realtime channels for this feature. Polling continues if Broadcast is unavailable. The desktop receives private order notifications through the existing authenticated Render device gateway.
-
-**Optional diner phone sign-in:** enable the Phone provider in Supabase Authentication, configure an SMS provider, confirm the signing setup in step 1, then add both values below in Vercel and redeploy. Leave `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` unset for guest-only checkout. Only public values belong in the `NEXT_PUBLIC_` variables. [Phone provider settings](https://supabase.com/dashboard/project/_/auth/providers) · [Phone login and SMS setup](https://supabase.com/docs/guides/auth/phone-login)
-
-```text
-NEXT_PUBLIC_SUPABASE_URL: https://<project-ref>.supabase.co
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: <publishable key from Supabase API Keys>
-```
-
-**Hosting choice:** Vercel Hobby is for personal, non-commercial use. Choose a commercially permitted plan for the restaurant. The Render Blueprint selects Free, which can introduce a cold start after inactivity. [Vercel Hobby terms](https://vercel.com/docs/plans/hobby) · [Render Free service behavior](https://render.com/docs/free)
+Follow [the Cloudflare deployment guide](CLOUDFLARE_DEPLOYMENT.md) for the exact build commands, environment variables, domain setup and validation steps.
 
 ## 4. Configure the Windows till and printed QR links
 
@@ -85,7 +67,7 @@ In CRM **Settings**, set the **customer menu URL** to `https://<customer-menu-do
 ## 5. Verify the installation
 
 1. With the CRM open and online, visit `https://<render-host>/public/tables?rid=00000000-0000-0000-0000-000000000001`. Confirm the response contains this till's tables. An empty list means table publication has not been verified. Compare the till's Render URL and shared token, then check sync logs.
-2. Seat a test table in the CRM, open its QR preview and scan it with a phone on mobile data. Confirm the Vercel domain, restaurant, table and prices. Submit one test order and verify it appears once in the CRM.
+2. Seat a test table in the CRM, open its QR preview and scan it with a phone on mobile data. Confirm the Cloudflare Workers domain, restaurant, table and prices. Submit one test order and verify it appears once in the CRM.
 3. Settle the test order, seat the next party and scan the same QR. Check that the new bill starts separately. Verify receipt printing and WhatsApp pairing on the installed PC before opening to guests.
 
 ## Test the SQLite till

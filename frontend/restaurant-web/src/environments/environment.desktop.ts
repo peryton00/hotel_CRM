@@ -5,6 +5,6 @@ export const environment = {
   supabaseAnonKey: 'sb_publishable_TdK7jGjgRUVAlz5-67Cvwg_IiOD09NB',
   useMockRepositories: false,
   isDesktop: true,
-  customerMenuUrl: 'https://gurukripadhaba-menu.vercel.app',
+  customerMenuUrl: '',
   wsOrdersUrl: 'ws://127.0.0.1:3000/ws/orders',
 };

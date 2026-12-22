@@ -10712,9 +10712,13 @@ export class TableListComponent implements OnInit {
   }
 
   async openQrModal(table: Table): Promise<void> {
+    const base = this.getCustomerMenuBaseUrl();
+    if (!base) {
+      this.toastService.warning('Save the hosted customer menu URL in Settings first.');
+      return;
+    }
     this.activeQrTable = table;
     this.qrDataUrl = null;
-    const base = this.getCustomerMenuBaseUrl();
     const token = table.qrToken || table.number;
     const fullUrl = `${base}/table/${encodeURIComponent(token)}`;
     this.activeQrFullUrl.set(fullUrl);
