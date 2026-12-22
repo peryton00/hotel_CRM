@@ -12,7 +12,7 @@ Open [Cloudflare Dashboard](https://dash.cloudflare.com/), select your account, 
 
 | Setting | Value |
 |---|---|
-| Worker name | gurukripadhaba-menu |
+| Worker name | hotel-crm |
 | Production branch | Your production branch |
 | Root directory | customer-menu |
 | Build command | npm run build:cloudflare |
@@ -42,7 +42,7 @@ Build variables are required even if the same values exist in runtime settings. 
 
 ## 4. Deploy and copy the domain
 
-Save and deploy. Copy the exact HTTPS URL from the Worker dashboard. It has the form https://gurukripadhaba-menu.YOUR_ACCOUNT_SUBDOMAIN.workers.dev.
+Save and deploy. Copy the exact HTTPS URL from the Worker dashboard. It has the form https://hotel-crm.YOUR_ACCOUNT_SUBDOMAIN.workers.dev.
 
 For a custom domain, use Settings → Domains & Routes → Add → Custom Domain and follow the DNS instructions.
 
@@ -52,7 +52,7 @@ Open [Render Dashboard](https://dashboard.render.com/) → API service → Envir
 
 An example value follows. Replace YOUR_ACCOUNT_SUBDOMAIN before saving.
 
-    ALLOWED_ORIGINS=https://gurukripadhaba-menu.YOUR_ACCOUNT_SUBDOMAIN.workers.dev,http://tauri.localhost,https://tauri.localhost,tauri://localhost,http://localhost:4200,http://127.0.0.1:4200,http://localhost:3002,http://127.0.0.1:3002
+    ALLOWED_ORIGINS=https://hotel-crm.YOUR_ACCOUNT_SUBDOMAIN.workers.dev,http://tauri.localhost,https://tauri.localhost,tauri://localhost,http://localhost:4200,http://127.0.0.1:4200,http://localhost:3002,http://127.0.0.1:3002
 
 Redeploy Render. Existing DATABASE_URL, DEVICE_SYNC_URL, DEVICE_SYNC_TOKEN and Supabase values remain applicable.
 
